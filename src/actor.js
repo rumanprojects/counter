@@ -10,14 +10,7 @@ const X = V(1), Y = V(0, 1), Z = V(0, 0, 1);
 const RAD = Math.PI / 180, TAU = Math.PI * 2;
 const lerp = THREE.MathUtils.lerp;
 
-// joint angles over one gait cycle, heel strike at 0 (degrees)
-const WALK = { hip: [27, 24, 15, 4, -6, -12, -7, 9, 23, 29], knee: [4, 15, 14, 7, 6, 13, 36, 58, 44, 12], ank: [0, -5, 3, 7, 10, 5, -15, -8, 1, 2] };
-const RUN = { hip: [34, 29, 14, -3, -16, -19, -2, 27, 47, 45], knee: [20, 38, 35, 22, 18, 40, 84, 104, 74, 34], ank: [8, 15, 17, 5, -20, -25, -15, 0, 5, 8] };
-function curve(a, p) {
-  const n = a.length, t = ((p % 1) + 1) % 1 * n, i = Math.floor(t), f = t - i;
-  const p0 = a[(i + n - 1) % n], p1 = a[i % n], p2 = a[(i + 1) % n], p3 = a[(i + 2) % n];
-  return p1 + 0.5 * f * (p2 - p0 + f * (2 * p0 - 5 * p1 + 4 * p2 - p3 + f * (3 * (p1 - p2) + p3 - p0)));
-}
+const smooth = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
 const ease = (t) => t * t * (3 - 2 * t);
 
 export class Actor {
@@ -131,6 +124,14 @@ export class Actor {
     this.aim(`upperarm_${s}`, `lowerarm_${s}`, e.clone().sub(S));
     this.aim(`lowerarm_${s}`, `hand_${s}`, S.clone().addScaledVector(d, L).sub(e));
   }
+  legR(s) { return this.rest[`thigh_${s}`].distanceTo(this.rest[`calf_${s}`]) + this.rest[`calf_${s}`].distanceTo(this.rest[`foot_${s}`]); }
+  legIK(s, target, pole) {
+    const S = this.p(`thigh_${s}`), a = this.rest[`calf_${s}`].distanceTo(this.rest[`thigh_${s}`]), b = this.rest[`foot_${s}`].distanceTo(this.rest[`calf_${s}`]);
+    const d = target.clone().sub(S), L = Math.min(d.length(), (a + b) * 0.998); d.normalize();
+    const c = (a * a + L * L - b * b) / (2 * a * L), h = a * Math.sqrt(Math.max(0, 1 - c * c));
+    const k = pole.clone().addScaledVector(d, -pole.dot(d)).normalize(), e = S.clone().addScaledVector(d, a * c).addScaledVector(k, h);
+    this.aim(`thigh_${s}`, `calf_${s}`, e.clone().sub(S)); this.aim(`calf_${s}`, `foot_${s}`, S.clone().addScaledVector(d, L).sub(e));
+  }
   curl(s, amt, thumb = 0.3) {
     const ax = this.palm[s].axis;
     for (const f of ['index', 'middle', 'ring', 'pinky']) for (const [i, k] of [['01', 0.9], ['02', 1.1], ['03', 0.8]]) this.setL(`${f}_${i}_${s}`, Q().setFromAxisAngle(ax, amt * k));
@@ -140,11 +141,9 @@ export class Actor {
   update(dt) {
     this.t += dt;
     const v = this.speed, t = this.t;
-    const mv = Math.min(1, v / 1.1), run = THREE.MathUtils.clamp((v - 2) / 2.2, 0, 1);
-    this.mv = lerp(this.mv ?? 0, mv, Math.min(1, dt * 9)); this.rn = lerp(this.rn ?? 0, run, Math.min(1, dt * 7));
-    const m = this.mv, r = this.rn;
-    const before = this.phase;
-    this.phase += dt * v / lerp(1.42, 2.7, r);
+    const m = smooth(v / 1.0), r = smooth((v - 2) / 2.2); // how much walking / running
+    const cadence = 0.95 + 0.25 * Math.min(v, 2) + 0.17 * Math.max(0, v - 2), stride = v / cadence, before = this.phase;
+    this.phase += dt * cadence * Math.min(1, v * 4);
     this.step = Math.floor(before * 2) !== Math.floor(this.phase * 2) && v > 0.3;
     this.W = {}; this.P = {};
     const ph = this.phase, sw = Math.sin(ph * TAU), cs = Math.cos(ph * TAU);
@@ -152,7 +151,7 @@ export class Actor {
 
     const seated = this.sit !== null;
     // hips and spine
-    const hipYaw = cs * lerp(5, 9, r) * m * RAD, hipRoll = (this.female ? 4.5 : 2.2) * Math.sin(ph * TAU + 0.6) * m * RAD + (seated ? 0 : (1 - m) * 2 * RAD);
+    const hipYaw = cs * lerp(5, 9, r) * m * RAD, hipRoll = (this.female ? 3 : 1.6) * Math.sin(ph * TAU + 0.6) * m * RAD + (seated ? 0 : (1 - m) * 2 * RAD);
     const leanF = (lerp(2, 11, r) * m + this.lean) * RAD + (seated ? 4 * RAD : 0), wob = st * Math.sin(t * 1.9) * 7 * RAD;
     this.setW('pelvis', Q().setFromEuler(new THREE.Euler(leanF * 0.5, -hipYaw, hipRoll + wob * 0.4, 'YXZ')));
     const chest = (k) => Q().setFromEuler(new THREE.Euler(leanF * k + breathe * 0.6 * RAD * (1 - m), hipYaw * (k * 1.7 - 0.6), -hipRoll * (k * 1.2 - 0.6) + wob * k, 'YXZ'));
@@ -161,7 +160,8 @@ export class Actor {
     const nod = this.drink ? -this.drink.tilt * 0.34 * this.drink.lift : 0;
     this.setW('head', Q().setFromEuler(new THREE.Euler(nod + breathe * 0.5 * RAD, this.look, wob * 0.3, 'YXZ')));
 
-    // legs
+    // legs: while a foot is down it travels back exactly as fast as the body moves forward, so it never slides
+    const duty = lerp(0.6, 0.37, r), feet = [];
     for (const [s, sign, off] of [['l', 1, 0], ['r', -1, 0.5]]) {
       if (seated) {
         this.aim(`thigh_${s}`, `calf_${s}`, V(sign * 0.2, -0.12, 1));
@@ -169,22 +169,38 @@ export class Actor {
         this.setW(`foot_${s}`, Q().setFromAxisAngle(X, 0.18));
         continue;
       }
-      const g = (k) => lerp(curve(WALK[k], ph + off), curve(RUN[k], ph + off), r) * m;
-      const idleHip = (1 - m) * (s === 'l' ? 6 : 1), idleKnee = (1 - m) * (s === 'l' ? 9 : 2);
-      const h = (g('hip') + idleHip) * RAD, k = (g('knee') + idleKnee) * RAD, a = (g('ank') + (idleKnee - idleHip)) * RAD;
-      const splay = sign * lerp(this.female ? 0.035 : 0.055, this.female ? 0.005 : 0.03, m);
-      this.aim(`thigh_${s}`, `calf_${s}`, V(splay, -Math.cos(h), Math.sin(h)));
-      this.aim(`calf_${s}`, `foot_${s}`, V(splay * 0.8, -Math.cos(h - k), Math.sin(h - k)));
-      this.setW(`foot_${s}`, Q().setFromEuler(new THREE.Euler(-(h - k + a), sign * 0.1 * (1 - m) , 0, 'YXZ')));
+      const p = (((ph + off) % 1) + 1) % 1, S = stride * duty, mid = -0.02 * m - 0.12 * r;
+      let z, lift = 0, pitch; // pitch > 0: heel up
+      const toe = lerp(36, 50, r) * m * RAD, heel = lerp(16, 4, r) * m * RAD;
+      if (p < duty) {
+        const u = p / duty; z = S * (0.5 - u);
+        pitch = -heel * (1 - smooth(u / 0.22)) + toe * smooth((u - 0.6) / 0.4) * smooth((u - 0.6) / 0.4);
+      } else { // swing: a Hermite curve whose ends match the ground speed
+        const u = (p - duty) / (1 - duty), k = -S * (1 - duty) / duty, u2 = u * u, u3 = u2 * u;
+        z = -S / 2 * (2 * u3 - 3 * u2 + 1) + k * (u3 - 2 * u2 + u) + S / 2 * (3 * u2 - 2 * u3) + k * (u3 - u2);
+        const bump = Math.sin(Math.PI * Math.pow(u, 0.8)); lift = bump * bump * lerp(0.055, 0.27, r) * m;
+        pitch = lerp(toe, -heel, smooth(u / 0.75)) + bump * bump * r * 0.5;
+      }
+      const F = this.rest[`foot_${s}`], B = this.rest[`ball_${s}`], c = Math.cos(pitch), n = Math.sin(pitch);
+      // roll over the ball of the foot (heel up) or over the heel (toes up)
+      const py = pitch > 0 ? B.y : 0, pz = pitch > 0 ? B.z : F.z - 0.045, dy = F.y - py, dz = F.z - pz;
+      const width = lerp(Math.abs(F.x) * (this.female ? 0.75 : 0.85), Math.abs(F.x) * (this.female ? 0.38 : 0.55), m);
+      feet.push({ s, sign, pitch, toe: pitch > 0 ? pitch * (1 - Math.min(1, lift * 14)) : 0, at: V(sign * width, py + dy * c - dz * n + lift, pz + dy * n + dz * c + z + mid + (1 - m) * (s === 'l' ? 0.05 : -0.02)) });
     }
-    // keep the lower foot on the ground
-    let y;
-    if (seated) y = this.sit + 0.1 - this.hipY;
+    if (seated) this.shift = V(0, this.sit + 0.1 - this.hipY, 0);
     else {
-      const low = Math.min(...['l', 'r'].map((s) => Math.min(this.p(`foot_${s}`).y - this.footY, this.p(`ball_${s}`).y - this.rest[`ball_${s}`].y)));
-      y = -low + r * m * 0.035 * Math.abs(Math.sin(ph * TAU + 0.5));
+      // hip height: as high as both legs allow, blended smoothly so nothing pops
+      const ys = [-0.012 - r * 0.05 - r * 0.028 * Math.cos(2 * TAU * (ph - duty / 2))];
+      this.shift = V(); this.P = {};
+      for (const f of feet) { const H = this.p(`thigh_${f.s}`), R = this.legR(f.s) * 0.988, dx = f.at.x - H.x, dz = f.at.z - H.z; ys.push(f.at.y + Math.sqrt(Math.max(0.1, R * R - dx * dx - dz * dz)) - H.y); }
+      this.shift = V(0, -Math.log(ys.reduce((a, y) => a + Math.exp(-120 * y), 0)) / 120, 0); this.P = {};
+      for (const f of feet) {
+        this.legIK(f.s, f.at, V(f.sign * lerp(0.16, 0.03, m), 0, 1));
+        this.setW(`foot_${f.s}`, Q().setFromEuler(new THREE.Euler(f.pitch, f.sign * lerp(0.16, 0.05, m), 0, 'YXZ')));
+        this.setL(`ball_${f.s}`, Q().setFromAxisAngle(X, -f.toe * 0.85));
+      }
     }
-    this.shift = V(0, y, 0); this.P = {};
+    this.P = {};
 
     // arms
     for (const [s, sign] of [['l', 1], ['r', -1]]) {
@@ -195,14 +211,14 @@ export class Actor {
         this.curl(s, 0.25);
         continue;
       }
-      const a = (s === 'l' ? -cs : cs) * lerp(20, 42, r) * m * RAD;
-      const el = lerp(lerp(14, 20, m) + (s === 'l' ? -cs : cs) * 8 * m, 92, r * m) * RAD, out = lerp(this.female ? 0.13 : 0.2, 0.16, m);
+      const a = (s === 'l' ? -cs : cs) * lerp(19, 34, r) * m * RAD;
+      const el = lerp(lerp(14, 20, m) + (s === 'l' ? -cs : cs) * 8 * m, 82, r * m) * RAD, out = lerp(this.female ? 0.13 : 0.2, 0.16, m);
       this.aim(`upperarm_${s}`, `lowerarm_${s}`, V(sign * out, -Math.cos(a), Math.sin(a) - 0.04));
       this.aim(`lowerarm_${s}`, `hand_${s}`, V(sign * (out * 0.5 - r * 0.35), -Math.cos(a + el), Math.sin(a + el)));
       this.curl(s, lerp(0.28, 0.85, r));
     }
 
-    const k = this.drink ? Math.min(1, (this.dk = (this.dk ?? 0) + dt * 2)) : ((this.dk = 0), Math.min(1, dt * 18));
+    const k = this.drink ? Math.min(1, (this.dk = (this.dk ?? 0) + dt * 2)) : ((this.dk = 0), 1); // no lag while walking: feet must stay where they were put
     for (const b of this.order) this.b[b].quaternion.slerp(this.target[b], k);
     const pb = this.b.Root; pb.position.copy(this.rest.Root).add(this.shift);
     this.model.position.y = 0;

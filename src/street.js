@@ -209,10 +209,13 @@ export function createStreet(env) {
   const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   const rain = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: 0xb8cae6, transparent: true, opacity: 0.2, depthWrite: false })); rain.frustumCulled = false; scene.add(rain);
 
+  const sun = new THREE.Vector3(7, 17, 9), sz = sun.clone().normalize(), sx = new THREE.Vector3(0, 1, 0).cross(sz).normalize(), sy = sz.clone().cross(sx);
   let time = 0;
   function update(dt, focus, cam, people) {
     time += dt;
-    moon.target.position.set(focus.x, 0, focus.z); moon.position.set(focus.x + 7, 17, focus.z + 9);
+    // move the shadow frame in whole texels, otherwise shadows shimmer while you walk
+    const px = 22 / 1024, a = Math.round(focus.dot(sx) / px) * px, c = Math.round(focus.dot(sy) / px) * px, d = focus.dot(sz);
+    moon.target.position.set(0, 0, 0).addScaledVector(sx, a).addScaledVector(sy, c).addScaledVector(sz, d); moon.position.copy(moon.target.position).add(sun);
     const near = lamps.map((l) => [l.distanceToSquared(focus), l]).sort((a, c) => a[0] - c[0]);
     pool.forEach((l, i) => { l.position.copy(near[i][1]); const d = Math.sqrt(near[i][0]); l.intensity = 34 * Math.max(0, Math.min(1, (24 - d) / 8)); });
     for (const m of markers) { const s = 1 + Math.sin(time * 3) * 0.05; m.g.scale.set(s, 1, s); }

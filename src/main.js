@@ -43,6 +43,7 @@ composer.addPass(pass); composer.addPass(bloom); composer.addPass(new OutputPass
 let ratio = Math.min(window.devicePixelRatio || 1, touch ? 1.6 : 2), useBloom = true;
 function resize() {
   const w = modal.clientWidth, h = modal.clientHeight; if (!w || !h) return;
+  ratio = Math.min(ratio, Math.max(0.7, Math.sqrt(2.6e6 / (w * h)))); // big screens: smooth motion beats extra pixels
   renderer.setPixelRatio(ratio); renderer.setSize(w, h, false); composer.setPixelRatio(ratio); composer.setSize(w, h); bloom.setSize(w * ratio / 2, h * ratio / 2);
   cam.aspect = w / h; cam.updateProjectionMatrix();
 }
@@ -51,7 +52,7 @@ window.addEventListener('resize', resize);
 let slow = 0, frames = 0, ftime = 0;
 function governor(raw) {
   frames++; ftime += raw; if (ftime < 1.5) return;
-  const fps = frames / ftime; frames = ftime = 0; slow = fps < 30 ? slow + 1 : 0;
+  const fps = frames / ftime; frames = ftime = 0; slow = fps < 45 ? slow + 1 : 0;
   if (slow < 2) return; slow = 0;
   if (ratio > 1) ratio = Math.max(1, ratio - 0.35); else if (useBloom) useBloom = false; else if (renderer.shadowMap.enabled) { renderer.shadowMap.enabled = false; for (const w of Object.values(worlds)) w.scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); }); } else if (ratio > 0.7) ratio = 0.7; else return;
   resize();
@@ -267,20 +268,21 @@ function walk(dt) {
   const w = worlds[where], indoor = where !== 'street', [ix, iy] = axes(), mag = Math.hypot(ix, iy);
   const run = !indoor && (input.run || has('Shift')), max = indoor ? 1.45 : run ? 4.7 : 1.75, want = mag > 0.12 ? max * Math.max(0.45, mag) : 0;
   speed = damp(speed, want, want > speed ? 6 : 9, dt);
-  if (want) { const wob = drunk * Math.sin(clock * 1.9) * 0.45, a = view.yaw + Math.atan2(-ix, iy) + wob; heading += wrap(a - heading) * (1 - Math.exp(-dt * (run ? 7 : 9))); }
-  pos.x += Math.sin(heading) * speed * dt; pos.z += Math.cos(heading) * speed * dt;
-  const before = pos.clone(); let solids = w.solids; if (!indoor) solids = solids.concat(worlds.street.carBoxes(), worlds.street.drive.box);
-  pushOut(pos, indoor ? 0.24 : 0.3, solids); if (speed > 0.3 && before.distanceTo(pos) > speed * dt * 0.8) speed *= 0.9;
+  if (want) { const wob = drunk * Math.sin(clock * 1.9) * 0.28, a = view.yaw + Math.atan2(-ix, iy) + wob; heading += wrap(a - heading) * (1 - Math.exp(-dt * (run ? 7 : 9))); }
+  const from = { x: pos.x, z: pos.z }; pos.x += Math.sin(heading) * speed * dt; pos.z += Math.cos(heading) * speed * dt;
+  let solids = w.solids; if (!indoor) solids = solids.concat(worlds.street.carBoxes(), worlds.street.drive.box);
+  pushOut(pos, indoor ? 0.24 : 0.3, solids);
+  if (dt > 0) { const real = Math.hypot(pos.x - from.x, pos.z - from.z) / dt; if (real < speed - 0.05) speed = damp(speed, real, 14, dt); } // legs match the way actually covered
   if (!indoor) { pos.x = clamp(pos.x, -END - 2, END + 2); for (const p of peds) { const dx = pos.x - p.root.position.x, dz = pos.z - p.root.position.z, l = Math.hypot(dx, dz); if (l < 0.55 && l > 0.001) { pos.x += dx / l * (0.55 - l); pos.z += dz / l * (0.55 - l); } } }
   pos.y = indoor ? 0 : damp(pos.y, Math.abs(pos.z) > KERB - 0.05 ? 0.12 : 0, 16, dt);
   hero.speed = speed; hero.root.position.copy(pos); hero.root.rotation.y = heading; hero.stagger = drunk;
-  if (view.idle > 1.4 && speed > 0.6 && iy > -0.3) view.yaw += wrap(heading - view.yaw) * (1 - Math.exp(-dt * 1.3)); // camera drifts behind you
+  if (view.idle > 1.4 && speed > 0.6 && iy > -0.3) view.yaw += wrap(heading - view.yaw) * (1 - Math.exp(-dt * 1.3 * (0.3 + 0.7 * Math.max(0, iy)))); // camera drifts behind you
 
   let near = null;
   if (indoor) {
     const dS = Math.hypot(pos.x - w.spot.x, pos.z - w.spot.z), dE = Math.hypot(pos.x - w.exit.x, pos.z - w.exit.z);
     if (!armed && dS > 0.75 && dE > 0.75) armed = true;
-    if (armed && dS < 0.42) { openMenu(); return; } if (armed && dE < 0.4) { leaveBar(); return; }
+    if (armed && dS < 0.42) { openMenu(); return; } if (armed && (dE < 0.65 || pos.z > w.exit.z - 0.35 && Math.abs(pos.x - w.exit.x) < 0.95)) { leaveBar(); return; }
     near = dS < dE + 2 ? 'Take a seat at the bar' : 'Walk to the bar';
   } else {
     let dm = 99; for (const k in DOORS) { const d = Math.hypot(pos.x - DOORS[k].x, pos.z - DOORS[k].z); dm = Math.min(dm, d); if (armed && d < 0.75) { enterBar(k); return; } } if (dm > 1.2) armed = true;
@@ -299,14 +301,18 @@ function camera(dt) {
     const d = tall ? Math.max(3.7, 2.55 / cam.aspect) : 3.7; P.set(-14 + Math.sin(clock * 0.3) * 0.35, 1.35, -5.7 + d); L.set(-14, tall ? 0.78 : 1.05, -5.7); fov = 42;
   } else if (state === 'walk' || state === 'drive') {
     const inCar = state === 'drive', indoor = where !== 'street', y = view.yaw, fw = V(Math.sin(y), 0, Math.cos(y)), rt = V(-Math.cos(y), 0, Math.sin(y));
-    const dist = (inCar ? 6.2 : indoor ? 2.3 : 3.1 + (speed > 3 ? 0.5 : 0)) * (tall ? 1.12 : 1), hgt = inCar ? 1.5 : 1.5, sh = inCar ? 0 : tall ? (indoor ? 0.16 : 0.22) : 0.45, pc = view.pitch + (inCar ? 0.12 : 0);
+    const dist = (inCar ? 6.2 : indoor ? 2.3 : 3.1 + clamp((speed - 2) / 2.5, 0, 1) * 0.5) * (tall ? 1.12 : 1), hgt = inCar ? 1.5 : 1.5, sh = inCar ? 0 : tall ? (indoor ? 0.16 : 0.22) : 0.45, pc = view.pitch + (inCar ? 0.12 : 0);
     L.copy(pos).addScaledVector(rt, sh); L.y += hgt; const target = L.clone();
     P.copy(L).addScaledVector(fw, -Math.cos(pc) * dist); P.y += Math.sin(pc) * dist;
     // keep the camera out of the walls
     const b = indoor ? worlds[where].bounds : { x0: -END - 3, x1: END + 3, z0: -FRONT + 0.75, z1: FRONT - 0.75, top: 30 }; let k = 1;
     for (const [c, lo, hi] of [['x', b.x0, b.x1], ['z', b.z0, b.z1], ['y', 0.3, b.top]]) { const d = P[c] - L[c]; if (P[c] < lo && d < 0) k = Math.min(k, (lo - L[c]) / d); if (P[c] > hi && d > 0) k = Math.min(k, (hi - L[c]) / d); }
-    P.sub(L).multiplyScalar(clamp(k, 0.22, 1)).add(L); if (k < 0.6) P.y += (0.6 - k) * 0.5;
-    if (!indoor) for (const c of worlds.street.carBoxes().concat(inCar ? [] : worlds.street.drive.box, worlds.street.parked)) if (P.x > c.x0 - 0.4 && P.x < c.x1 + 0.4 && P.z > c.z0 - 0.4 && P.z < c.z1 + 0.4) P.y = Math.max(P.y, 2.05); // look over cars, not through them
+    k = clamp(k, 0.22, 1); view.k = view.snap || view.k === undefined ? k : k < view.k ? damp(view.k, k, 22, dt) : damp(view.k, k, 3, dt); k = view.k;
+    P.sub(L).multiplyScalar(k).add(L); P.y += Math.max(0, 0.6 - k) * 0.5;
+    for (const [c, lo, hi] of [['x', b.x0, b.x1], ['z', b.z0, b.z1]]) P[c] = clamp(P[c], lo - 0.1, hi + 0.1);
+    let lift = 0;
+    if (!indoor) for (const c of worlds.street.carBoxes().concat(inCar ? [] : worlds.street.drive.box, worlds.street.parked)) if (P.x > c.x0 - 0.4 && P.x < c.x1 + 0.4 && P.z > c.z0 - 0.4 && P.z < c.z1 + 0.4) lift = Math.max(lift, 2.05 - P.y); // look over cars, not through them
+    view.lift = view.snap ? lift : damp(view.lift || 0, lift, 5, dt); P.y += view.lift;
     L.copy(target).addScaledVector(fw, 3); L.y -= Math.sin(pc) * 3;
     if (speed > 3) fov += 5; if (inCar) fov += Math.min(12, Math.abs(worlds.street.drive.v) * 0.6);
     if (drunk > 0 && !inCar) { P.y += Math.sin(clock * 1.3) * 0.06 * drunk; L.addScaledVector(rt, Math.sin(clock * 0.9) * 0.5 * drunk); fov += Math.sin(clock * 0.7) * 6 * drunk; }
@@ -316,9 +322,13 @@ function camera(dt) {
     P.set(b.seatX + b.dir * Math.min(Math.cos(a) * r, 2.15), 1.52 + (duel ? 0.1 : 0), cz + Math.sin(a) * r); L.set(b.seatX + b.dir * 0.12, b.seatY + 0.60 - (state === 'menu' || state === 'result' ? (tall ? 0.22 : 0.1) : tall ? 0.1 : 0.02), cz); fov = (duel && tall ? 62 : 46) - view.punch * 2.5;
   }
   const key = state === 'walk' || state === 'drive' ? 'free' : state === 'select' ? 'sel' : 'bar';
-  if (view.snap || view.cut) { view.pos.copy(P); view.look.copy(L); view.fov = fov; view.snap = view.cut = false; }
-  else { const k = key === 'free' ? (state === 'drive' ? 9 : 13) : 3.5; for (const c of ['x', 'y', 'z']) { view.pos[c] = damp(view.pos[c], P[c], k, dt); view.look[c] = damp(view.look[c], L[c], k, dt); } view.fov = damp(view.fov, fov, 5, dt); }
-  cam.position.copy(view.pos); const s = view.punch * 0.008; cam.position.x += (Math.random() - 0.5) * s; cam.position.y += (Math.random() - 0.5) * s; cam.lookAt(view.look);
+  if (view.snap || view.cut) { view.pos.copy(P); view.look.copy(L); view.fov = fov; view.snap = view.cut = false; view.off = V(); view.offL = V(); }
+  else if (key === 'free') { // locked to the character; only a change of mode is eased
+    if (view.key !== state + key) { view.off = view.pos.clone().sub(P); view.offL = view.look.clone().sub(L); }
+    const k = Math.exp(-dt * 5); view.off.multiplyScalar(k); view.offL.multiplyScalar(k);
+    view.pos.copy(P).add(view.off); view.look.copy(L).add(view.offL); view.fov = damp(view.fov, fov, 5, dt);
+  } else { const k = 3.5; for (const c of ['x', 'y', 'z']) { view.pos[c] = damp(view.pos[c], P[c], k, dt); view.look[c] = damp(view.look[c], L[c], k, dt); } view.fov = damp(view.fov, fov, 5, dt); }
+  view.key = state + key; cam.position.copy(view.pos); const s = view.punch * 0.008; cam.position.x += (Math.random() - 0.5) * s; cam.position.y += (Math.random() - 0.5) * s; cam.lookAt(view.look);
   if (drunk > 0 && key === 'free') cam.rotateZ(Math.sin(clock * 0.8) * 0.05 * drunk);
   cam.fov = view.fov; cam.updateProjectionMatrix();
 }
@@ -333,7 +343,7 @@ function drinking(dt) {
 let last = 0;
 function frame(t) {
   if (!running) return; requestAnimationFrame(frame);
-  const raw = Math.min(0.25, (t - last) / 1000 || 0), dt = Math.min(0.05, raw); last = t; clock += dt; if (state === 'loading' || document.hidden) return;
+  const raw = Math.min(0.25, (t - last) / 1000 || 0), dt = Math.min(0.1, raw); last = t; clock += dt; if (state === 'loading' || document.hidden) return;
   if (!busy) governor(raw);
   drunk = Math.max(0, drunk - dt / 70);
   const w = worlds[where];
@@ -373,4 +383,4 @@ export async function open() {
   if (state !== 'loading') { if (state !== 'select') sfx.start(); return; }
   try { await load(); } catch (e) { ready = null; close(); throw e; }
 }
-if (qs.has('debug')) window.__game = { pos, view, get state() { return state; }, get where() { return where; }, get slow() { return [ratio, useBloom]; }, enterBar, openMenu, startRound, sip, action, leaveBar, standUp, worlds, actors, renderer, setYaw(y) { heading = view.yaw = y; }, begin, set drunk(v) { drunk = v; } };
+if (qs.has('debug')) window.__game = { pos, view, get state() { return state; }, get where() { return where; }, get slow() { return [ratio, useBloom]; }, enterBar, openMenu, startRound, sip, action, leaveBar, standUp, worlds, actors, renderer, cam, V3: THREE.Vector3, Cam: THREE.PerspectiveCamera, setYaw(y) { heading = view.yaw = y; }, begin, set drunk(v) { drunk = v; } };
