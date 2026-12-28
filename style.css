@@ -37,7 +37,7 @@ body {
   margin: 0 auto;
   padding: max(1.2rem, env(safe-area-inset-top)) 1.1rem max(1.2rem, env(safe-area-inset-bottom));
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr); /* wide content must never stretch the page (Safari) */
   align-content: center;
   justify-items: center;
   gap: 1.1rem;
@@ -69,7 +69,7 @@ h1 {
 
 .countdown {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.5rem;
 }
 .countdown.done {
@@ -123,7 +123,7 @@ h1 {
 @keyframes beat { 0%, 100% { transform: scale(1); } 15% { transform: scale(1.25); } 30% { transform: scale(1); } }
 
 /* ---------- photo deck ---------- */
-.deck-col { width: 100%; display: flex; flex-direction: column; align-items: center; }
+.deck-col { width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: center; }
 .deck {
   position: relative;
   height: clamp(190px, 31dvh, 440px);
@@ -191,7 +191,7 @@ h1 {
 
 @media (min-width: 900px) {
   .stage {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-areas: "intro deck" "play deck";
     column-gap: 3rem;
     align-items: center;
@@ -339,10 +339,10 @@ body.playing { overflow: hidden; }
 .pad.on { background: var(--amber); color: #1a0f05; }
 /* phones: the photos run past in an endless strip */
 @media (max-width: 899px) {
-  .stage { overflow-x: clip; }
-  .deck.strip { position: relative; width: 100vw; max-width: none; aspect-ratio: auto; margin: 0.4rem calc(50% - 50vw) 0.9rem; height: clamp(190px, 31dvh, 440px); animation: none; overflow: hidden; }
-  .deck.strip .belt { display: flex; gap: 14px; height: 100%; padding: 8px 0 20px; width: max-content; will-change: transform; }
-  .deck.strip .card { position: relative; inset: auto; flex: none; height: 100%; aspect-ratio: 3 / 4; opacity: 1; transform: rotate(var(--tilt)); transition: none; box-shadow: 0 8px 18px rgba(0, 0, 0, 0.45); }
+  .stage { overflow: hidden; }
+  .deck.strip { --h: 200px; --h: clamp(160px, 27vh, 380px); align-self: stretch; width: auto; max-width: none; height: calc(var(--h) + 30px); aspect-ratio: auto; margin: 0 -1.1rem; animation: none; overflow: hidden; }
+  .deck.strip .belt { position: absolute; left: 0; top: 10px; display: flex; will-change: transform; }
+  .deck.strip .card { position: relative; top: auto; right: auto; bottom: auto; left: auto; flex: 0 0 auto; width: calc(var(--h) * 0.75); height: var(--h); margin-right: 14px; opacity: 1; transform: rotate(var(--tilt)); transition: none; box-shadow: 0 6px 14px rgba(0, 0, 0, 0.45); }
 }
 
 @media (prefers-reduced-motion: reduce) {
