@@ -187,7 +187,7 @@ for (const k in BARS) {
   street.add(facade);
 
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 1.8), new THREE.MeshBasicMaterial({ map: signs[k], transparent: true, depthWrite: false }));
-  sign.position.set(b.x, 4.9, -8.9);
+  sign.position.set(b.x, 4.9, -8.8);
   street.add(sign);
   const board = new THREE.Mesh(new THREE.BoxGeometry(7.6, 1.9, 0.2), new THREE.MeshLambertMaterial({ color: 0x0b0a0a }));
   board.position.set(b.x, 4.9, -8.95);
