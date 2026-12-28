@@ -1,0 +1,10 @@
+{
+  "name": "counter",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --format=esm --outfile=game.js",
+    "start": "python3 -m http.server 8000"
+  },
+  "devDependencies": { "esbuild": "^0.28.2", "three": "^0.170.0" }
+}

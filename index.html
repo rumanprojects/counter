@@ -48,13 +48,19 @@
 
 <div class="game-modal" id="game-modal" hidden>
   <canvas id="game"></canvas>
-  <canvas id="radar" width="220" height="220"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+  <canvas id="radar" width="220" height="220" hidden></canvas>
+  <div class="hud-place" id="hud-place"></div>
   <div class="hud-hint" id="hud-hint"></div>
   <div class="hud-timer" id="hud-timer" hidden></div>
   <div class="hud-big" id="hud-big" hidden></div>
   <div class="hud-sips" id="hud-sips" hidden><span></span><span></span></div>
+  <div class="hud-seek" id="hud-seek" hidden><i></i></div>
   <div class="stick" id="stick" hidden><i></i></div>
+  <button class="pad run" id="btn-run" hidden>Run</button>
+  <button class="pad act" id="btn-act" hidden>Drive</button>
   <div class="panel" id="panel"></div>
+  <div class="fade" id="fade" aria-hidden="true"></div>
   <button class="game-close" id="game-close" aria-label="Close game">×</button>
 </div>
 
