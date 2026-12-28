@@ -3,8 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/main.js --bundle --minify --format=esm --outfile=game.js",
+    "build": "esbuild src/main.js --bundle --minify --format=esm --external:./ably.js --outfile=game.js && esbuild src/ably.js --bundle --minify --format=esm --platform=browser --outfile=ably.js",
     "start": "python3 -m http.server 8000"
   },
-  "devDependencies": { "esbuild": "^0.28.2", "three": "^0.170.0" }
+  "devDependencies": {
+    "ably": "^2.30.0",
+    "esbuild": "^0.28.2",
+    "three": "^0.170.0"
+  }
 }

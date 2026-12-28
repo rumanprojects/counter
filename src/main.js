@@ -11,11 +11,13 @@ import { createStreet, DOORS, END, FRONT, KERB } from './street.js';
 import { kozicka, bukowski, makeGlass } from './bars.js';
 import { pushOut } from './build.js';
 import * as sfx from './audio.js';
+import { route } from './nav.js';
+import { join, newRoom } from './net.js';
 
 const $ = (id) => document.getElementById(id);
 const modal = $('game-modal'), cv = $('game'), panel = $('panel'), fade = $('fade');
 const hint = $('hud-hint'), hudTimer = $('hud-timer'), hudBig = $('hud-big'), hudSips = $('hud-sips'), place = $('hud-place');
-const stick = $('stick'), radar = $('radar'), rctx = radar.getContext('2d'), bAct = $('btn-act'), bRun = $('btn-run');
+const pedals = $('pedals'), radar = $('radar'), rctx = radar.getContext('2d'), bAct = $('btn-act');
 const BARS = { kozicka: { name: 'Kozička', sips: 25, make: kozicka }, bukowski: { name: 'Bukowski', sips: 40, make: bukowski } };
 const CHARS = { vaneska: { name: 'Vaneska', female: true }, erik: { name: 'Erik', glasses: true } };
 const { lerp, clamp } = THREE.MathUtils;
@@ -29,6 +31,12 @@ const qs = new URLSearchParams(location.search);
 let challenge = null;
 { const t = parseFloat(qs.get('t')), b = qs.get('bar'); if (Object.hasOwn(BARS, b || '') && t > 0 && t < 600) challenge = { bar: b, t, by: (qs.get('by') || 'Someone').slice(0, 20) }; }
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+// ---------- duel on two phones (?match=ABC234&bar=kozicka&host=erik) ----------
+const ROOM = /^[A-Z2-9]{6}$/;
+let invite = null, net = null;
+{ const m = (qs.get('match') || '').toUpperCase(), b = qs.get('bar'); if (ROOM.test(m) && Object.hasOwn(BARS, b || '')) invite = { room: m, bar: b, who: qs.get('host') === 'vaneska' ? 'erik' : 'vaneska', host: false }; }
+try { const v = JSON.parse(sessionStorage.getItem('sb_match') || 'null'); if (v && ROOM.test(v.room) && Object.hasOwn(BARS, v.bar) && Object.hasOwn(CHARS, v.who) && (!invite || invite.room === v.room)) invite = v; } catch { /* private mode */ }
+const remember = (v) => { try { if (v) sessionStorage.setItem('sb_match', JSON.stringify(v)); else sessionStorage.removeItem('sb_match'); } catch { /* private mode */ } };
 const bestOf = (b) => parseFloat(store.get('sb_best_' + b)) || null;
 
 // ---------- renderer ----------
@@ -71,7 +79,7 @@ let me = 'vaneska', where = 'street', mode = 'solo', running = false, busy = fal
 let players = [], tStart = 0, tCount = 0, elapsed = 0, drunk = 0, lastBeep = 0;
 const worlds = {}, gltf = {}, actors = {}, peds = [], guests = {}, glasses = [];
 let hero, env;
-const input = { x: 0, y: 0, run: false }, keys = new Set();
+const input = { x: 0, y: 0 }, keys = new Set();
 const view = { yaw: 0, pitch: 0.12, idle: 9, pos: V(), look: V(), snap: true, fov: 60, punch: 0 };
 const pos = V(-10.5, 0, -5.6); let heading = Math.PI / 2, speed = 0;
 
@@ -83,17 +91,18 @@ function jewellery(a) {
   if (a.female) { fringe(a); wrist('l', 0.0265, 0.0024, new THREE.MeshStandardMaterial({ color: 0xc01a18, roughness: 0.7 })); for (const s of [-1, 1]) { const m = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0013, 6, 18), gold); m.rotation.y = Math.PI / 2; a.attach('head', m, V(s * 0.079, a.lm.eyeRi[1] - 0.066, a.lm.eyeRi[2] - 0.105)); } }
   else { const w = wrist('l', 0.031, 0.0052, gold); const f = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.009, 20), new THREE.MeshStandardMaterial({ color: 0x5a1512, metalness: 0.5, roughness: 0.2 })); f.position.set(0.0, 0.033, 0); w.add(f); }
 }
-// loose strands framing the face, from the parting down to the jaw
+// loose strands: swept from the parting over the forehead, some falling past the cheek
 function fringe(a) {
-  const [, ey, ez] = a.lm.eyeRi, geo = [], mat = new THREE.MeshStandardMaterial({ color: 0xc08a44, roughness: 0.5, side: THREE.DoubleSide });
-  for (const s of [-1, 1]) for (let i = 0; i < 7; i++) {
-    const k = i / 6, o = (n) => Math.sin(i * 5.1 + n * 3 + s) * 0.004, len = 0.085 + 0.055 * Math.abs(Math.sin(i * 2.3 + s));
-    const c = new THREE.CatmullRomCurve3([V(s * 0.012, ey + 0.094 - k * 0.004, ez - 0.022 - k * 0.03), V(s * (0.045 + o(1)), ey + 0.078, ez - 0.02 - k * 0.028), V(s * (0.071 + o(2)), ey + 0.032, ez - 0.034 - k * 0.022), V(s * (0.079 + o(3)), ey - 0.03, ez - 0.04 - k * 0.02), V(s * (0.076 + o(4)), ey - len, ez - 0.034 - k * 0.02)]);
-    const g = new THREE.TubeGeometry(c, 18, 0.0052, 5), p = g.attributes.position;
-    for (let r = 0; r <= 18; r++) { const t = r / 18, q = c.getPointAt(t), w = Math.sin(Math.min(1, t * 3 + 0.25) * 1.57) * (1 - t ** 3 * 0.9); for (let j = 0; j < 6; j++) { const n = r * 6 + j; p.setXYZ(n, q.x + (p.getX(n) - q.x) * w * 0.7, q.y + (p.getY(n) - q.y) * w, q.z + (p.getZ(n) - q.z) * w * 1.35); } }
-    g.computeVertexNormals(); geo.push(g);
+  const [, ey, ez] = a.lm.eyeRi, tones = [0xd9a860, 0xb57f3f, 0x8a5a2a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 })), N = 22;
+  for (const s of [-1, 1]) for (let i = 0; i < 15; i++) {
+    const k = i / 14, w = (n) => Math.sin(i * 7.3 + n * 2.1 + s) * 0.0035, long = i % 3 === 0, low = (1 - k) * 0.015;
+    const pts = [V(0.008 + s * 0.004, ey + 0.092 + k * 0.006, ez - 0.012 - k * 0.022), V(s * 0.03, ey + 0.093 - low + w(1) + k * 0.012, ez - 0.004 - k * 0.026), V(s * (0.056 + w(2)), ey + 0.066 - low + k * 0.012, ez - 0.014 - k * 0.022), V(s * (0.073 + w(3)), ey + 0.026 - low, ez - 0.034 - k * 0.022)];
+    if (long) pts.push(V(s * (0.0795 + w(4)), ey - 0.022, ez - 0.04 - k * 0.02), V(s * (0.078 + w(5)), ey - 0.075 - 0.03 * Math.abs(Math.sin(i)), ez - 0.033 - k * 0.02));
+    else pts.push(V(s * 0.0775, ey + 0.002, ez - 0.062 - k * 0.018));
+    const c = new THREE.CatmullRomCurve3(pts), g = new THREE.TubeGeometry(c, N, 0.0045, 5), p = g.attributes.position;
+    for (let r = 0; r <= N; r++) { const t = r / N, q = c.getPointAt(t), f = Math.min(1, t * 4 + 0.3) * (long ? 1 - t ** 4 * 0.92 : 1 - t ** 6 * 0.6); for (let j = 0; j < 6; j++) { const n = r * 6 + j; p.setXYZ(n, q.x + (p.getX(n) - q.x) * f * 0.55, q.y + (p.getY(n) - q.y) * f, q.z + (p.getZ(n) - q.z) * f); } }
+    g.computeVertexNormals(); const m = new THREE.Mesh(g, tones[(i * 2 + (s > 0 ? 1 : 0)) % 3]); m.name = 'hair'; a.attach('head', m, V());
   }
-  for (const g of geo) a.attach('head', new THREE.Mesh(g, mat), V());
 }
 function load() {
   return ready || (ready = (async () => {
@@ -102,7 +111,7 @@ function load() {
     env = environment();
     worlds.street = createStreet(env);
     for (const k in CHARS) { actors[k] = new Actor(gltf[k], { female: CHARS[k].female, glasses: CHARS[k].glasses, jewellery }); }
-    toSelect();
+    if (invite) { toSelect(); joinInvite(); } else toSelect();
     // passers-by arrive a moment later
     Promise.all(['ped_m', 'ped_f', 'barman'].map(getModel)).then(() => {
       [['ped_m', -30, 6.6, 1], ['ped_f', 12, 7.0, -1], ['ped_f', -34, -6.6, 1], ['ped_m', 30, -6.4, -1]].forEach(([k, x, z, d]) => { const a = new Actor(gltf[k], { female: k === 'ped_f' }); a.root.position.set(x, 0.12, z); a.dir = d; a.root.rotation.y = d * Math.PI / 2; a.max = 1.15 + Math.random() * 0.3; worlds.street.scene.add(a.root); peds.push(a); });
@@ -126,10 +135,10 @@ function show(html, full) { panel.className = 'panel' + (full ? ' full' : ''); p
 function menuPanel() {
   const b = BARS[where], best = bestOf(where), ch = challenge && challenge.bar === where ? `<p>${esc(challenge.by)}'s time to beat: <b>${challenge.t.toFixed(2)} s</b></p>` : '';
   show(`<h3>${b.name}</h3><p>One Skinny Bitch, ${b.sips} sips. Tap as fast as you can.</p>${best ? `<p>Your best here: <b>${best.toFixed(2)} s</b></p>` : ''}${ch}
-    <div class="btns"><button class="primary" data-act="solo">Drink solo</button><button data-act="duel">Duel on one phone</button><button data-act="stand">Not now</button></div>`);
+    <div class="btns"><button class="primary" data-act="solo">Drink solo</button><button class="primary" data-act="online">Duel on two phones</button><button data-act="duel">Duel on one phone</button><button data-act="stand">Not now</button></div>`);
 }
 function resultPanel() {
-  const b = BARS[where];
+  const b = BARS[where]; if (mode === 'online') { onlineResult(); return; }
   if (mode === 'duel') {
     const w = players[0].done != null ? 0 : 1, names = ['Vaneska', 'Erik'];
     show(`<h3>${names[w]} wins!</h3><div class="big">${players[w].done.toFixed(2)} s</div><p>${names[1 - w]} still had ${players[1 - w].left} sips left.</p><div class="btns"><button class="primary" data-act="duel">Rematch</button><button data-act="stand">Get up</button></div>`); return;
@@ -145,21 +154,66 @@ async function share() {
 }
 panel.addEventListener('click', (e) => {
   const btn = e.target.closest('button'), act = btn?.dataset.act; if (!act || busy) return;
-  if (act === 'pick') begin(btn.dataset.who); else if (act === 'solo' || act === 'duel') startRound(act); else if (act === 'stand') standUp(); else if (act === 'share') share();
+  if (act === 'online') hostMatch(); else if (act === 'invite') sendInvite(); else if (act === 'ready') { net?.setReady(); if (state === 'menu') lobby(); else if (state === 'result') onlineResult(); } else if (act === 'pick') begin(btn.dataset.who); else if (act === 'solo' || act === 'duel') startRound(act); else if (act === 'stand') standUp(); else if (act === 'share') share();
 });
 panel.addEventListener('pointerover', (e) => { const w = e.target.closest('[data-who]')?.dataset.who; if (w) hover = w; });
 let hover = null;
+
+// ---------- two phones ----------
+const other = () => (me === 'erik' ? 'vaneska' : 'erik');
+let netErr = '', opp = null; // opp: the other player's time in this round
+const inviteUrl = () => `${location.origin}${location.pathname}?match=${invite.room}&bar=${invite.bar}&host=${me}${qs.get('net') === 'local' ? '&net=local' : ''}`;
+async function connect() {
+  netErr = ''; lobby();
+  try {
+    net = await join({ room: invite.room, host: invite.host, who: me, on: {
+      net: (s) => { netErr = s === 'suspended' || s === 'failed' ? 'No connection. Trying again…' : ''; if (state === 'menu' && mode === 'online') lobby(); },
+      peer: (up) => { if (up && where !== 'street') { sitOnline(); sfx.clink(); } if (state === 'menu' && mode === 'online') lobby(); else if (state === 'result' && mode === 'online' && panel.innerHTML) onlineResult(); },
+      ready: () => { if (state === 'menu' && mode === 'online') lobby(); else if (state === 'result' && panel.innerHTML) onlineResult(); },
+      full: () => { netErr = 'This match already has two players.'; leaveMatch(); lobby(); },
+      start: (round, at) => { opp = null; startRound('online', performance.now() + (at - Date.now())); },
+      sip: (left) => { const i = players.findIndex((p) => p.k !== me); if (mode === 'online' && i >= 0 && left < players[i].left) drinkAnim(i, left); },
+      done: (t) => { if (mode !== 'online' || opp != null) return; opp = t; const i = players.findIndex((p) => p.k !== me); if (i >= 0) drinkAnim(i, 0); if (state === 'drink') finish(); else if (state === 'result' && panel.innerHTML) onlineResult(); },
+    } });
+  } catch (e) { net = null; netErr = e.message === 'not-configured' ? 'Two-phone duels are not switched on yet (the Ably key is missing on the server).' : e.message === 'no-server' ? 'Two-phone duels only work on the published site.' : 'Could not connect. Check the internet and try again.'; }
+  if (state === 'menu') lobby();
+}
+function leaveMatch() { net?.close(); net = null; }
+function hostMatch() { leaveMatch(); invite = { room: newRoom(), bar: where, who: me, host: true }; remember(invite); mode = 'online'; connect(); }
+function joinInvite() { // opened from a link: straight to the bar stool
+  const v = invite; begin(v.who); remember(v); worldReady(v.bar); where = v.bar; worlds[v.bar].scene.add(hero.root); resetGlasses(worlds[v.bar]); openMenu(); mode = 'online'; sfx.place('bar'); title(BARS[v.bar].name); connect();
+}
+const worldReady = (k) => world(k);
+function seats() { const l = worlds[where].bar.dir > 0 ? 0 : 1; return { vaneska: l, erik: 1 - l }; } // Vaneska always on the left of the picture
+function sitOnline() { if (state === 'drink' || state === 'countdown') return; const s = seats(); sitDown(hero, s[me]); if (net?.alive()) sitDown(actors[other()], s[other()]); view.cut = true; }
+function lobby() {
+  if (state !== 'menu') return; const b = BARS[where], up = net && net.alive(), name = CHARS[other()].name;
+  if (netErr) { show(`<h3>${b.name}</h3><p>${netErr}</p><div class="btns"><button data-act="solo">Drink solo</button><button data-act="stand">Get up</button></div>`); return; }
+  if (!net) { show(`<h3>${b.name}</h3><p>Connecting…</p><div class="btns"><button data-act="stand">Get up</button></div>`); return; }
+  if (!up) { show(`<h3>Waiting for ${name}</h3><p>${invite.host ? `Send ${name} the link. It opens right here at the bar.` : `${name} is not at the bar right now.`}</p><div class="btns">${invite.host ? '<button class="primary" data-act="invite">Send the link</button>' : ''}<button data-act="stand">Get up</button></div>`); return; }
+  show(`<h3>${name} is here!</h3><p>${net.ready ? `Waiting for ${name} to be ready…` : net.peerReady ? `${name} is ready. Are you?` : `First to finish ${b.sips} sips wins.`}</p><div class="btns">${net.ready ? '' : '<button class="primary" data-act="ready">I\'m ready</button>'}<button data-act="stand">Get up</button></div>`);
+}
+async function sendInvite() {
+  const url = inviteUrl(), msg = `I'm waiting for you at ${BARS[invite.bar].name}. One Skinny Bitch, you and me ❤`, btn = panel.querySelector('[data-act="invite"]');
+  try { if (navigator.share) { await navigator.share({ text: msg, url }); return; } await navigator.clipboard.writeText(`${msg} ${url}`); if (btn) btn.textContent = 'Link copied!'; } catch (e) { if (e && e.name === 'AbortError') return; window.prompt('Copy this link:', url); }
+}
+function onlineResult() {
+  const name = CHARS[other()].name, mine = players.find((p) => p.k === me)?.done, win = mine != null && (opp == null || mine < opp || (mine === opp && invite.host)), up = net && net.alive();
+  const line = mine != null && opp != null ? `You ${mine.toFixed(2)} s · ${name} ${opp.toFixed(2)} s` : win ? `${name} did not finish in time.` : `${name} finished in ${opp.toFixed(2)} s.`;
+  show(`<h3>${win ? 'You win!' : `${name} wins!`}</h3><div class="big">${(win ? mine : opp).toFixed(2)} s</div><p>${line}</p>${!up ? `<p>${name} has left the bar.</p>` : net.ready ? `<p>Waiting for ${name}…</p>` : net.peerReady ? `<p class="good">${name} wants a rematch!</p>` : ''}
+    <div class="btns">${up && !net.ready ? '<button class="primary" data-act="ready">Rematch</button>' : ''}<button data-act="stand">Get up</button></div>`);
+}
 
 function hud() {
   const drinking = state === 'drink' || state === 'result';
   radar.hidden = !(where === 'street' && (state === 'walk' || state === 'drive'));
   hudTimer.hidden = !drinking; hudBig.hidden = state !== 'countdown'; hudSips.hidden = !(state === 'drink' || state === 'countdown');
-  bRun.hidden = !(state === 'walk' && where === 'street'); bAct.hidden = true;
+  pedals.hidden = !(state === 'drive' && touch); bAct.hidden = true; if (state !== 'walk') stopWalk();
   if (state !== 'walk' && state !== 'drive') hint.textContent = state === 'drink' ? 'Tap! Tap! Tap!' : '';
-  $('hud-seek').hidden = state !== 'drink' || mode === 'duel';
+  $('hud-seek').hidden = state !== 'drink' || mode !== 'solo';
 }
 function title(s) { place.textContent = s; place.classList.remove('on'); void place.offsetWidth; place.classList.add('on'); }
-function stopInput() { input.x = input.y = 0; input.run = false; keys.clear(); stickId = lookId = null; stick.hidden = true; }
+function stopInput() { input.x = input.y = 0; keys.clear(); lookId = null; stopWalk(); }
 
 // ---------- flow ----------
 function toSelect() {
@@ -172,7 +226,7 @@ function begin(who) {
   sfx.start(); me = who; hero = actors[who];
   for (const k in actors) if (k !== who) actors[k].root.removeFromParent(); // only the chosen one walks the city
   pos.copy(hero.root.position); heading = 0; view.yaw = Math.PI; view.pitch = 0.1; view.idle = 0; heading = Math.PI;
-  pos.set(-14, 0, -4.9); heading = Math.PI / 2; view.yaw = Math.PI / 2; state = 'walk'; show(''); hud(); view.snap = false; sfx.place('street'); title('Old Town');
+  pos.set(-14, 0, -4.9); heading = Math.PI / 2; view.yaw = Math.PI / 2; state = 'walk'; show(''); hud(); view.snap = false; sfx.place('street'); title('Old Town'); tip = clock + 12;
 }
 async function transit(fn) { if (busy) return; busy = true; stopInput(); fade.classList.add('on'); sfx.door(); await new Promise((r) => setTimeout(r, 380)); try { fn(); } finally { view.snap = true; busy = false; requestAnimationFrame(() => requestAnimationFrame(() => fade.classList.remove('on'))); } }
 function enterBar(k) {
@@ -187,43 +241,90 @@ function sitDown(a, i) {
   const g = w.glasses[i]; g.visible = true; g.userData.set(1);
   a.drink = { rest: V(b.glassX, b.y + 0.075, b.z[i] + b.dir * 0.09), lift: 0, want: 0, tilt: 0, glass: g, last: 0 };
 }
-function openMenu() { state = 'menu'; mode = 'solo'; stopInput(); const w = worlds[where]; w.ring.visible = w.out.visible = false; sitDown(hero, 0); view.cut = true; hud(); menuPanel(); }
+function openMenu() { state = 'menu'; mode = 'solo'; stopInput(); const w = worlds[where]; w.ring.visible = w.out.visible = false; sitDown(hero, 0); view.cut = true; hud(); if (invite) return; menuPanel(); }
 function standUp() {
+  if (mode === 'online') { leaveMatch(); invite = null; remember(null); mode = 'solo'; }
   const w = worlds[where]; for (const k in actors) { actors[k].sit = null; actors[k].drink = null; actors[k].dk = 0; if (actors[k] !== hero) actors[k].root.removeFromParent(); }
   resetGlasses(w); pos.set(w.spot.x, 0, w.spot.z); if (w.bar.dir > 0) pos.x -= 0.5; else pos.x += 0.55; heading = view.yaw = 0; state = 'walk'; armed = false; show(''); view.snap = true; hud();
 }
-function startRound(m) {
+function startRound(m, at = 0) {
+  if (mode === 'online' && m !== 'online') { leaveMatch(); invite = null; remember(null); }
   mode = m; const n = BARS[where].sips, w = worlds[where];
-  players = (m === 'duel' ? ['vaneska', 'erik'] : [me]).map((k) => ({ k, left: n, done: null }));
-  if (m === 'duel') { const l = w.bar.dir > 0 ? 0 : 1; sitDown(actors.vaneska, l); sitDown(actors.erik, 1 - l); } else { for (const k in actors) if (k !== me) { actors[k].root.removeFromParent(); actors[k].drink = null; } sitDown(hero, 0); w.glasses[1].visible = false; }
-  state = 'countdown'; tCount = performance.now(); lastBeep = 0; elapsed = 0; view.cut = true; show(''); hud(); sipsHud();
+  players = (m !== 'solo' ? ['vaneska', 'erik'] : [me]).map((k) => ({ k, left: n, done: null }));
+  if (m !== 'solo') { const s = seats(); for (const k in s) sitDown(actors[k], s[k]); } else { for (const k in actors) if (k !== me) { actors[k].root.removeFromParent(); actors[k].drink = null; } sitDown(hero, 0); w.glasses[1].visible = false; }
+  state = 'countdown'; tCount = at ? at - 3000 : performance.now(); lastBeep = 0; elapsed = 0; view.cut = true; show(''); hud(); sipsHud();
 }
-function sipsHud() { const s = hudSips.children, l = (p, who) => `${who ? who + '\n' : ''}${p.left ? p.left + ' sips' : 'empty!'}`; if (mode === 'duel') { s[0].textContent = l(players[0], 'Vaneska'); s[1].textContent = l(players[1], 'Erik'); } else { s[0].textContent = l(players[0], ''); s[1].textContent = ''; } $('hud-seek').firstElementChild.style.width = (100 * (1 - players[0].left / BARS[where].sips)) + '%'; }
+function sipsHud() { const s = hudSips.children, l = (p, who) => `${who ? who + '\n' : ''}${p.left ? p.left + ' sips' : 'empty!'}`; if (mode !== 'solo') { s[0].textContent = l(players[0], 'Vaneska'); s[1].textContent = l(players[1], 'Erik'); } else { s[0].textContent = l(players[0], ''); s[1].textContent = ''; } $('hud-seek').firstElementChild.style.width = (100 * (1 - players[0].left / BARS[where].sips)) + '%'; }
 function sip(i) {
   const p = players[i]; if (state !== 'drink' || !p || !p.left) return;
-  p.left--; const n = BARS[where].sips, d = actors[p.k].drink; d.want = 1; d.last = performance.now(); d.kick = 1; view.punch = Math.min(1, view.punch + 0.35); sfx.sip();
+  drinkAnim(i, p.left - 1); if (mode === 'online') net?.sip(p.left);
+  if (!p.left) { p.done = (performance.now() - tStart) / 1000; if (mode === 'online') { p.done = Math.max(0.01, Math.round(p.done * 1000) / 1000); net?.done(p.done); } finish(); }
+}
+function drinkAnim(i, left) {
+  const p = players[i]; p.left = left; const n = BARS[where].sips, d = actors[p.k].drink; d.want = 1; d.last = performance.now(); d.kick = 1; view.punch = Math.min(1, view.punch + 0.35); sfx.sip();
   d.glass.userData.set(p.left / n); d.tiltTo = 1 - p.left / n;
-  if (!p.left) { p.done = (performance.now() - tStart) / 1000; elapsed = p.done; state = 'result'; drunk = Math.min(1, drunk + (where === 'bukowski' ? 0.55 : 0.4)); hudTimer.textContent = elapsed.toFixed(2); hud(); for (const q of players) actors[q.k].drink.want = 0; setTimeout(() => { sfx.clink(); sfx.win(); }, 420); setTimeout(() => { if (state === 'result') { hudTimer.hidden = true; resultPanel(); } }, 1100); }
   sipsHud();
 }
+function finish() {
+  { elapsed = players.find((p) => p.done != null)?.done ?? opp; state = 'result'; drunk = Math.min(1, drunk + (where === 'bukowski' ? 0.55 : 0.4)); hudTimer.textContent = elapsed.toFixed(2); hud(); for (const q of players) actors[q.k].drink.want = 0; setTimeout(() => { sfx.clink(); sfx.win(); }, 420); setTimeout(() => { if (state === 'result') { hudTimer.hidden = true; resultPanel(); } }, 1100); }
+}
 
-// ---------- input: left thumb walks, right thumb looks ----------
-let stickId = null, stickO = null, lookId = null, lookP = null, armed = true;
+// ---------- input: tap to walk, drag to look ----------
+let lookId = null, lookP = null, armed = true, path = null, goal = null, marker = null, stuck = 0, best = Infinity;
+const mySeat = () => (mode === 'online' ? players.findIndex((p) => p.k === me) : 0);
 cv.addEventListener('pointerdown', (e) => {
   e.preventDefault(); if (busy) return;
-  if (state === 'drink') { sip(mode === 'duel' && e.clientX > modal.clientWidth / 2 ? 1 : 0); return; }
-  if (state !== 'walk' && state !== 'drive') return;
-  cv.setPointerCapture?.(e.pointerId);
-  if (e.pointerType !== 'mouse' && e.clientX < modal.clientWidth * 0.5 && stickId === null) { stickId = e.pointerId; stickO = { x: e.clientX, y: e.clientY }; stick.hidden = false; stick.style.left = e.clientX + 'px'; stick.style.top = e.clientY + 'px'; stick.firstElementChild.style.transform = ''; }
-  else if (lookId === null) { lookId = e.pointerId; lookP = { x: e.clientX, y: e.clientY }; }
+  if (state === 'drink') { sip(mode === 'duel' ? (e.clientX > modal.clientWidth / 2 ? 1 : 0) : mySeat()); return; }
+  if ((state !== 'walk' && state !== 'drive') || lookId !== null) return;
+  cv.setPointerCapture?.(e.pointerId); lookId = e.pointerId; lookP = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), drag: false };
 });
 cv.addEventListener('pointermove', (e) => {
-  if (e.pointerId === stickId) { let dx = (e.clientX - stickO.x) / 52, dy = (e.clientY - stickO.y) / 52; const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; } input.x = dx; input.y = dy; stick.firstElementChild.style.transform = `translate(${dx * 34}px, ${dy * 34}px)`; }
-  else if (e.pointerId === lookId) { const k = e.pointerType === 'mouse' ? 0.0045 : 0.0065; view.yaw -= (e.clientX - lookP.x) * k; view.pitch = clamp(view.pitch + (e.clientY - lookP.y) * k * 0.7, -0.25, 0.75); lookP = { x: e.clientX, y: e.clientY }; view.idle = 0; }
+  if (e.pointerId !== lookId) return;
+  if (!lookP.drag) { if (Math.hypot(e.clientX - lookP.x0, e.clientY - lookP.y0) < 9) return; lookP.drag = true; lookP.x = e.clientX; lookP.y = e.clientY; }
+  const k = e.pointerType === 'mouse' ? 0.0045 : 0.0065; view.yaw -= (e.clientX - lookP.x) * k; view.pitch = clamp(view.pitch + (e.clientY - lookP.y) * k * 0.7, -0.25, 0.75); lookP.x = e.clientX; lookP.y = e.clientY; view.idle = 0;
 });
-const up = (e) => { if (e.pointerId === stickId) { stickId = null; input.x = input.y = 0; stick.hidden = true; } if (e.pointerId === lookId) lookId = null; };
-cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-bRun.addEventListener('pointerdown', (e) => { e.preventDefault(); input.run = !input.run; bRun.classList.toggle('on', input.run); });
+cv.addEventListener('pointerup', (e) => { if (e.pointerId !== lookId) return; const tap = !lookP.drag && performance.now() - lookP.t < 700; lookId = null; if (tap && state === 'walk' && !busy) walkTo(e.clientX, e.clientY); });
+cv.addEventListener('pointercancel', (e) => { if (e.pointerId === lookId) lookId = null; });
+for (const b of pedals.children) { const [ax, v] = b.dataset.p.split(':'); const set = (on) => (e) => { e.preventDefault(); if (on) b.setPointerCapture?.(e.pointerId); input[ax] = on ? +v : 0; b.classList.toggle('on', on); }; b.addEventListener('pointerdown', set(true)); b.addEventListener('pointerup', set(false)); b.addEventListener('pointercancel', set(false)); b.addEventListener('contextmenu', (e) => e.preventDefault()); }
+
+const ray = new THREE.Raycaster();
+const box = (x0, y0, z0, x1, y1, z1) => new THREE.Box3(V(x0, y0, z0), V(x1, y1, z1));
+function targets() { // big, thumb-friendly things to tap
+  if (where === 'street') { const c = worlds.street.drive.box, K = DOORS.kozicka, B = DOORS.bukowski;
+    return [[box(K.x - 4.6, 0, -9.3, K.x + 4.6, 5.4, -8.2), 'door', K], [box(8, 0, -9.3, 19, 7.6, -8.2), 'door', B], [box(K.x - 0.8, 0, -8.8, K.x + 0.8, 2.6, -7.3), 'door', K], [box(B.x - 1.2, 0, -8.8, B.x + 1.2, 3, -7.3), 'door', B], [box(c.x0 - 0.15, 0, c.z0 - 0.15, c.x1 + 0.15, 1.7, c.z1 + 0.15), 'car', worlds.street.drive.g.position]]; }
+  const w = worlds[where], koz = where === 'kozicka';
+  return [[koz ? box(0.35, 0.05, -7, 3, 2.9, 3) : box(-4, 0.05, -3.1, -0.9, 3.2, 2.5), 'seat', w.spot], [box(w.spot.x - 0.45, 0, w.spot.z - 0.45, w.spot.x + 0.45, 0.1, w.spot.z + 0.45), 'seat', w.spot], [box(w.exit.x - 0.9, 0, w.exit.z - 0.35, w.exit.x + 0.9, 2.5, w.exit.z + 0.7), 'exit', w.exit]];
+}
+const roam = () => { const w = worlds[where]; return where === 'street' ? { x0: -END - 1, x1: END + 1, z0: -FRONT + 0.68, z1: FRONT - 0.68 } : { x0: w.bounds.x0 - 0.1, x1: w.bounds.x1, z0: w.bounds.z0, z1: w.exit.z + 0.05 }; };
+function walkTo(px, py) {
+  const rc = cv.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2((px - rc.left) / rc.width * 2 - 1, 1 - (py - rc.top) / rc.height * 2), cam);
+  const o = ray.ray.origin, d = ray.ray.direction, b = roam(), hit = V();
+  let far = d.y < -0.001 ? (pos.y - o.y) / d.y : 40; far = Math.min(far, 40); // sky: just walk that way
+  for (const [c, lo, hi] of [['x', b.x0, b.x1], ['z', b.z0, b.z1]]) { if (d[c] < 0) far = Math.min(far, Math.max(0, (lo - o[c]) / d[c])); if (d[c] > 0) far = Math.min(far, Math.max(0, (hi - o[c]) / d[c])); }
+  let kind = 'floor', to = o.clone().addScaledVector(d, far), near = far + 0.9;
+  for (const [bx, k, p] of targets()) { if (bx.containsPoint(o) || !ray.ray.intersectBox(bx, hit)) continue; const t = hit.distanceTo(o); if (t < near) { near = t; kind = k; to = V(p.x, 0, p.z); } }
+  go(to, kind);
+}
+function go(to, kind) {
+  if (kind === 'car' && carNear()) { action(); return; }
+  const w = worlds[where], street = where === 'street';
+  path = route(pos, to, street ? w.solids.concat(w.drive.box) : w.solids, street ? 0.36 : 0.27, roam(), street ? 0.3 : 0.1); goal = { kind, x: to.x, z: to.z }; stuck = 0; best = Infinity;
+  if (kind !== 'floor') armed = true; if (!path.length) { goal = path = null; return; }
+  let len = 0, a = pos; for (const p of path) { len += Math.hypot(p.x - a.x, p.z - a.z); a = p; } goal.run = street && len > 6;
+  if (!marker) { marker = new THREE.Mesh(new THREE.RingGeometry(0.17, 0.25, 32), new THREE.MeshBasicMaterial({ color: 0xffd58a, transparent: true, depthWrite: false })); marker.rotation.x = -Math.PI / 2; }
+  w.scene.add(marker); marker.visible = true; marker.position.set(a.x, (street && Math.abs(a.z) > KERB ? 0.12 : 0) + 0.035, a.z);
+}
+function stopWalk() { path = goal = null; if (marker) marker.visible = false; }
+function follow(dt) { // steer along the path; returns wanted heading and speed factor
+  while (path.length && Math.hypot(path[0].x - pos.x, path[0].z - pos.z) < (path.length > 1 ? 0.3 : 0.12)) path.shift();
+  if (!path.length) { const k = goal.kind; stopWalk(); if (k === 'car' && carNear()) action(); return null; }
+  if (goal.kind === 'car' && carNear()) { stopWalk(); action(); return null; }
+  let left = 0, a = pos; for (const p of path) { left += Math.hypot(p.x - a.x, p.z - a.z); a = p; }
+  if (left < best - 0.05) { best = left; stuck = 0; } else if ((stuck += dt) > 1.6) { stopWalk(); return null; }
+  const h = Math.atan2(path[0].x - pos.x, path[0].z - pos.z), off = Math.abs(wrap(h - heading));
+  const m = marker.material; m.opacity = 0.65 + 0.3 * Math.sin(clock * 6); marker.scale.setScalar(1 + 0.12 * Math.sin(clock * 6));
+  return { h, k: Math.max(0.12, 1 - off / 1.4) * Math.min(1, 0.3 + left * 1.2), run: goal.run && left > 1.5 };
+}
 bAct.addEventListener('pointerdown', (e) => { e.preventDefault(); action(); });
 const norm = (e) => (e.key.length === 1 ? e.key.toLowerCase() : e.key), MOVE = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd', 'Shift', ' '];
 window.addEventListener('keydown', (e) => {
@@ -240,9 +341,10 @@ function axes() { let x = input.x + (has('ArrowRight', 'd') ? 1 : 0) - (has('Arr
 const carNear = () => where === 'street' && Math.hypot(pos.x - worlds.street.drive.g.position.x, pos.z - worlds.street.drive.g.position.z) < 2.7;
 function action() {
   if (busy) return; const d = worlds.street?.drive; if (!d) return;
-  if (state === 'walk' && carNear()) { state = 'drive'; hero.root.visible = false; speed = 0; d.v = 0; d.g.userData.beams.forEach((o) => { o.visible = true; }); sfx.door(); view.idle = 9; input.run = false; bRun.classList.remove('on'); hud(); }
+  if (state === 'walk' && where !== 'street') { leaveBar(); return; }
+  if (state === 'walk' && carNear()) { state = 'drive'; hero.root.visible = false; speed = 0; d.v = 0; d.g.userData.beams.forEach((o) => { o.visible = true; }); sfx.door(); view.idle = 9; stopWalk(); hud(); }
   else if (state === 'drive' && Math.abs(d.v) < 4) {
-    const h = d.g.rotation.y; d.v = 0; d.setBox(); sfx.motor(false); sfx.door();
+    const h = d.g.rotation.y; d.v = 0; input.x = input.y = 0; d.setBox(); sfx.motor(false); sfx.door();
     for (const s of [1, -1]) { pos.set(d.g.position.x + Math.cos(h) * 1.5 * s, 0, d.g.position.z - Math.sin(h) * 1.5 * s); const t = pos.clone(); pushOut(t, 0.3, worlds.street.solids); if (t.distanceTo(pos) < 0.05) break; pos.copy(t); }
     heading = h; hero.root.visible = true; state = 'walk'; d.g.userData.beams.forEach((o) => { o.visible = false; }); hud();
   }
@@ -259,16 +361,16 @@ function driveCar(dt) {
   g.position.x = clamp(g.position.x, -END, END); g.position.y = Math.abs(g.position.z) > KERB ? 0.1 : 0; g.rotation.z = damp(g.rotation.z, d.steer * d.v * 0.006, 6, dt); g.rotation.x = damp(g.rotation.x, -acc * iy * 0.0022, 6, dt);
   d.setBox(); pos.copy(g.position); sfx.motor(true, d.v);
   if (view.idle > 0.8 && Math.abs(d.v) > 0.5) view.yaw += wrap(h + (d.v < -0.5 ? Math.PI : 0) - view.yaw) * (1 - Math.exp(-dt * 3));
-  hint.textContent = Math.abs(d.v) > 0.4 ? `${Math.round(Math.abs(d.v) * 3.6)} km/h` : (touch ? 'Left thumb: gas and steer' : 'W A S D to drive · E to get out');
+  hint.textContent = Math.abs(d.v) > 0.4 ? `${Math.round(Math.abs(d.v) * 3.6)} km/h` : (touch ? '' : 'W A S D to drive · E to get out');
   bAct.hidden = Math.abs(d.v) >= 4; bAct.textContent = 'Exit';
 }
 
 // ---------- on foot ----------
 function walk(dt) {
-  const w = worlds[where], indoor = where !== 'street', [ix, iy] = axes(), mag = Math.hypot(ix, iy);
-  const run = !indoor && (input.run || has('Shift')), max = indoor ? 1.45 : run ? 4.7 : 1.75, want = mag > 0.12 ? max * Math.max(0.45, mag) : 0;
+  const w = worlds[where], indoor = where !== 'street', [ix, iy0] = axes(), mag = Math.hypot(ix, iy0); if (mag > 0.12) stopWalk(); const way = path ? follow(dt) : null, iy = way ? 1 : iy0; if (state !== 'walk') return;
+  const run = !indoor && (has('Shift') || (way && way.run)), max = indoor ? 1.45 : run ? 4.7 : 1.75, want = way ? max * way.k : mag > 0.12 ? max * Math.max(0.45, mag) : 0;
   speed = damp(speed, want, want > speed ? 6 : 9, dt);
-  if (want) { const wob = drunk * Math.sin(clock * 1.9) * 0.28, a = view.yaw + Math.atan2(-ix, iy) + wob; heading += wrap(a - heading) * (1 - Math.exp(-dt * (run ? 7 : 9))); }
+  if (want) { const wob = drunk * Math.sin(clock * 1.9) * 0.28, a = way ? way.h + wob * 0.6 : view.yaw + Math.atan2(-ix, iy) + wob; heading += wrap(a - heading) * (1 - Math.exp(-dt * (run ? 7 : 9))); }
   const from = { x: pos.x, z: pos.z }; pos.x += Math.sin(heading) * speed * dt; pos.z += Math.cos(heading) * speed * dt;
   let solids = w.solids; if (!indoor) solids = solids.concat(worlds.street.carBoxes(), worlds.street.drive.box);
   pushOut(pos, indoor ? 0.24 : 0.3, solids);
@@ -282,17 +384,17 @@ function walk(dt) {
   if (indoor) {
     const dS = Math.hypot(pos.x - w.spot.x, pos.z - w.spot.z), dE = Math.hypot(pos.x - w.exit.x, pos.z - w.exit.z);
     if (!armed && dS > 0.75 && dE > 0.75) armed = true;
-    if (armed && dS < 0.42) { openMenu(); return; } if (armed && (dE < 0.65 || pos.z > w.exit.z - 0.35 && Math.abs(pos.x - w.exit.x) < 0.95)) { leaveBar(); return; }
-    near = dS < dE + 2 ? 'Take a seat at the bar' : 'Walk to the bar';
+    const on = (k) => armed && (!goal || goal.kind === k); if (on('seat') && dS < 0.42) { openMenu(); return; } if (on('exit') && (dE < 0.65 || pos.z > w.exit.z - 0.35 && Math.abs(pos.x - w.exit.x) < 0.95)) { leaveBar(); return; }
+    near = 'Tap the bar to sit down';
   } else {
-    let dm = 99; for (const k in DOORS) { const d = Math.hypot(pos.x - DOORS[k].x, pos.z - DOORS[k].z); dm = Math.min(dm, d); if (armed && d < 0.75) { enterBar(k); return; } } if (dm > 1.2) armed = true;
-    near = carNear() ? (touch ? 'Your car' : 'Press E to get in') : drunk > 0.35 ? 'Feeling it? Find the next bar' : 'Find Kozička or Bukowski';
+    let dm = 99; for (const k in DOORS) { const d = Math.hypot(pos.x - DOORS[k].x, pos.z - DOORS[k].z); dm = Math.min(dm, d); if (armed && (!goal || (goal.kind === 'door' && goal.x === DOORS[k].x)) && d < 0.75) { enterBar(k); return; } } if (dm > 1.2) armed = true;
+    near = carNear() ? (touch ? 'Your car' : 'Press E to get in') : drunk > 0.35 ? 'Feeling it? Find the next bar' : clock < tip ? 'Tap where to go · drag to look around' : 'Find Kozička or Bukowski';
   }
-  hint.textContent = near; bAct.hidden = !carNear(); bAct.textContent = 'Drive';
+  hint.textContent = near; bAct.hidden = !indoor && !carNear(); bAct.textContent = indoor ? 'Leave' : 'Drive';
 }
 
 // ---------- camera ----------
-let clock = 0;
+let clock = 0, tip = 0;
 function camera(dt) {
   view.idle += dt; view.punch = damp(view.punch, 0, 7, dt);
   const tall = cam.aspect < 1; let fov = tall ? 66 : 56;
@@ -317,7 +419,7 @@ function camera(dt) {
     if (speed > 3) fov += 5; if (inCar) fov += Math.min(12, Math.abs(worlds.street.drive.v) * 0.6);
     if (drunk > 0 && !inCar) { P.y += Math.sin(clock * 1.3) * 0.06 * drunk; L.addScaledVector(rt, Math.sin(clock * 0.9) * 0.5 * drunk); fov += Math.sin(clock * 0.7) * 6 * drunk; }
   } else { // at the bar: cinematic shot from behind the counter
-    const w = worlds[where], b = w.bar, duel = mode === 'duel' && state !== 'menu', cz = duel ? (b.z[0] + b.z[1]) / 2 : b.z[0], k = (tall ? (duel ? 1.75 : 1.15) : duel ? 1.35 : 1);
+    const w = worlds[where], b = w.bar, duel = (mode === 'duel' && state !== 'menu') || (mode === 'online' && (state !== 'menu' || (net && net.alive()))), cz = duel ? (b.z[0] + b.z[1]) / 2 : hero.root.position.z, k = (tall ? (duel ? 1.75 : 1.15) : duel ? 1.35 : 1);
     const a = (duel ? 0.12 : 0.62) + Math.sin(clock * 0.22) * (duel ? 0.12 : 0.22), r = 1.42 * k;
     P.set(b.seatX + b.dir * Math.min(Math.cos(a) * r, 2.15), 1.52 + (duel ? 0.1 : 0), cz + Math.sin(a) * r); L.set(b.seatX + b.dir * 0.12, b.seatY + 0.60 - (state === 'menu' || state === 'result' ? (tall ? 0.22 : 0.1) : tall ? 0.1 : 0.02), cz); fov = (duel && tall ? 62 : 46) - view.punch * 2.5;
   }
@@ -336,9 +438,9 @@ function camera(dt) {
 // ---------- frame ----------
 function drinking(dt) {
   const n = performance.now();
-  if (state === 'countdown') { const left = 3 - (n - tCount) / 1000; if (left <= 0) { state = 'drink'; tStart = n; sfx.beep(true); hud(); } else { const c = Math.ceil(left); if (c !== lastBeep) { lastBeep = c; sfx.beep(false); hudBig.innerHTML = `${c}<small>${mode === 'duel' ? 'Each taps their own side' : 'Get ready to tap'}</small>`; } } }
+  if (state === 'countdown') { const left = 3 - (n - tCount) / 1000; if (left <= 0) { state = 'drink'; tStart = mode === 'online' ? tCount + 3000 : n; sfx.beep(true); hud(); } else { const c = Math.ceil(left); if (c !== lastBeep) { lastBeep = c; sfx.beep(false); hudBig.innerHTML = `${c}<small>${mode === 'duel' ? 'Each taps their own side' : 'Get ready to tap'}</small>`; } } }
   if (state === 'drink') { elapsed = (n - tStart) / 1000; hudTimer.textContent = elapsed.toFixed(2); }
-  for (const k in actors) { const d = actors[k].drink; if (!d) continue; if (state === 'drink' && n - d.last > 900) d.want = 0; d.lift = clamp(d.lift + (d.want ? 1 : -1) * dt * (d.want ? 5 : 2.4), 0, 1); d.kick = damp(d.kick || 0, 0, 14, dt); d.tilt = damp(d.tilt, (d.tiltTo || 0) + d.kick * 0.1, 12, dt); }
+  for (const k in actors) { const d = actors[k].drink; if (!d) continue; if (n - d.last > 900) d.want = 0; d.lift = clamp(d.lift + (d.want ? 1 : -1) * dt * (d.want ? 5 : 2.4), 0, 1); d.kick = damp(d.kick || 0, 0, 14, dt); d.tilt = damp(d.tilt, (d.tiltTo || 0) + d.kick * 0.1, 12, dt); }
 }
 let last = 0;
 function frame(t) {
@@ -375,7 +477,7 @@ function map() {
   mark(DOORS.kozicka.x, DOORS.kozicka.z, '#ffb84d', 'K'); mark(DOORS.bukowski.x, DOORS.bukowski.z, '#e8907a', 'B'); if (state === 'walk') mark(worlds.street.drive.g.position.x, worlds.street.drive.g.position.z, '#8fc7ff', '▴');
   g.translate(R, R); g.rotate(-(state === 'drive' ? wrap(worlds.street.drive.g.rotation.y - y) : wrap(heading - y))); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, -12); g.lineTo(-8, 9); g.lineTo(0, 4); g.lineTo(8, 9); g.fill(); g.restore();
 }
-function close() { running = false; modal.hidden = true; document.body.classList.remove('playing'); stopInput(); sfx.motor(false); sfx.pause(); }
+function close() { if (net) { leaveMatch(); if (mode === 'online' && state !== 'select') standUp(); } running = false; modal.hidden = true; document.body.classList.remove('playing'); stopInput(); sfx.motor(false); sfx.pause(); }
 $('game-close').addEventListener('click', close);
 export async function open() {
   modal.hidden = false; document.body.classList.add('playing'); resize();
@@ -383,4 +485,4 @@ export async function open() {
   if (state !== 'loading') { if (state !== 'select') sfx.start(); return; }
   try { await load(); } catch (e) { ready = null; close(); throw e; }
 }
-if (qs.has('debug')) window.__game = { pos, view, get state() { return state; }, get where() { return where; }, get slow() { return [ratio, useBloom]; }, enterBar, openMenu, startRound, sip, action, leaveBar, standUp, worlds, actors, renderer, cam, V3: THREE.Vector3, Cam: THREE.PerspectiveCamera, setYaw(y) { heading = view.yaw = y; }, begin, set drunk(v) { drunk = v; } };
+if (qs.has('debug')) window.__game = { pos, view, get state() { return state; }, get where() { return where; }, get net() { return net; }, get goal() { return goal; }, get players() { return players; }, get opp() { return opp; }, go, walkTo, get slow() { return [ratio, useBloom]; }, enterBar, openMenu, startRound, sip, action, leaveBar, standUp, worlds, actors, renderer, cam, V3: THREE.Vector3, Cam: THREE.PerspectiveCamera, setYaw(y) { heading = view.yaw = y; }, begin, set drunk(v) { drunk = v; } };

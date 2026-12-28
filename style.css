@@ -252,18 +252,6 @@ body.playing { overflow: hidden; }
 .hud-sips { bottom: 4.6rem; display: flex; font-size: 1.35rem; line-height: 1.15; white-space: pre-line; }
 .hud-sips span { flex: 1; }
 .hud-sips span:empty { display: none; }
-.stick {
-  position: absolute; width: 110px; height: 110px; margin: -55px 0 0 -55px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.35);
-  background: rgba(255, 255, 255, 0.07);
-  pointer-events: none;
-}
-.stick i {
-  position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px;
-  border-radius: 50%; background: rgba(255, 255, 255, 0.45);
-}
-
 .panel {
   position: absolute;
   left: 0; right: 0; bottom: 0;
@@ -342,10 +330,20 @@ body.playing { overflow: hidden; }
 .hud-seek { position: absolute; left: 50%; bottom: 3.6rem; width: min(70vw, 320px); height: 8px; transform: translateX(-50%); border-radius: 4px; background: rgba(0, 0, 0, 0.55); overflow: hidden; pointer-events: none; }
 .hud-seek i { display: block; height: 100%; width: 0; background: var(--amber); }
 .pad { position: absolute; right: max(18px, env(safe-area-inset-right)); width: 74px; height: 74px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.4); background: rgba(10, 10, 14, 0.45); color: #fff; font: 700 0.95rem var(--sans); touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
-.pad.run { bottom: max(5.2rem, calc(env(safe-area-inset-bottom) + 4.4rem)); }
-.pad.act { bottom: max(11rem, calc(env(safe-area-inset-bottom) + 10.2rem)); border-color: #8fc7ff; }
+.pad.act { bottom: max(5.2rem, calc(env(safe-area-inset-bottom) + 4.4rem)); border-color: #8fc7ff; }
+.pedals button { position: absolute; bottom: max(3.6rem, calc(env(safe-area-inset-bottom) + 2.8rem)); width: 72px; height: 72px; border-radius: 18px; border: 2px solid rgba(255, 255, 255, 0.4); background: rgba(10, 10, 14, 0.45); color: #fff; font-size: 1.5rem; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.pedals button.on { background: var(--amber); color: #1a0f05; }
+.pedals button:nth-child(1) { left: 16px; } .pedals button:nth-child(2) { left: 98px; }
+.pedals button:nth-child(3) { right: 98px; } .pedals button:nth-child(4) { right: 16px; }
+.pedals:not([hidden]) ~ .pad.act { bottom: max(9.4rem, calc(env(safe-area-inset-bottom) + 8.6rem)); }
 .pad.on { background: var(--amber); color: #1a0f05; }
-@media (pointer: fine) { .pad.run { display: none; } }
+/* phones: the photos run past in an endless strip */
+@media (max-width: 899px) {
+  .stage { overflow-x: clip; }
+  .deck.strip { position: relative; width: 100vw; max-width: none; aspect-ratio: auto; margin: 0.4rem calc(50% - 50vw) 0.9rem; height: clamp(190px, 31dvh, 440px); animation: none; overflow: hidden; }
+  .deck.strip .belt { display: flex; gap: 14px; height: 100%; padding: 8px 0 20px; width: max-content; will-change: transform; }
+  .deck.strip .card { position: relative; inset: auto; flex: none; height: 100%; aspect-ratio: 3 / 4; opacity: 1; transform: rotate(var(--tilt)); transition: none; box-shadow: 0 8px 18px rgba(0, 0, 0, 0.45); }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .heart, .deck, .card.top img { animation: none; }

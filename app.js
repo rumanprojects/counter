@@ -48,6 +48,29 @@ const REUNION = new Date('2027-01-06T00:00:00+01:00');
   let order = cards.map((_, i) => i); // order[0] is the card on top
   let lastTouch = 0, flingDir = 1, busy = false;
 
+  // on phones the photos are one endless belt that never stops (drag it either way)
+  const narrow = matchMedia('(max-width: 899px)'), still = matchMedia('(prefers-reduced-motion: reduce)');
+  let belt = null, bx = 0, bv = 0, hold = null, bt = 0;
+  function strip() {
+    if (narrow.matches === !!belt) return;
+    if (belt) { belt.remove(); belt = null; deck.classList.remove('strip'); cards.forEach((c) => { c.style.cssText = ''; deck.appendChild(c); }); dots.hidden = false; layout(); return; }
+    deck.classList.add('strip'); dots.hidden = true; belt = document.createElement('div'); belt.className = 'belt';
+    cards.forEach((c, i) => { c.style.cssText = `--tilt:${[-2, 1.5, -1, 2, -1.5][i % 5]}deg`; c.classList.remove('top'); belt.appendChild(c); });
+    for (let n = 0; n < 2; n++) cards.forEach((c) => { const k = c.cloneNode(true); k.setAttribute('aria-hidden', 'true'); k.querySelector('img').alt = ''; belt.appendChild(k); });
+    deck.appendChild(belt); bt = 0; requestAnimationFrame(run);
+  }
+  function run(t) {
+    if (!belt) return; requestAnimationFrame(run);
+    const dt = Math.min(0.05, (t - bt) / 1000 || 0); bt = t; if (document.hidden || !$('game-modal').hidden) return;
+    if (!hold) { bx += (bv - (still.matches ? 0 : 38)) * dt; bv *= Math.exp(-dt * 2.5); }
+    const loop = belt.children[cards.length].offsetLeft - belt.children[0].offsetLeft; if (loop > 0) bx = ((bx % loop) - loop) % loop;
+    belt.style.transform = `translate3d(${bx}px,0,0)`;
+  }
+  deck.addEventListener('pointerdown', (e) => { if (belt) { hold = { id: e.pointerId, x: e.clientX, t: e.timeStamp }; bv = 0; } });
+  deck.addEventListener('pointermove', (e) => { if (!belt || !hold || e.pointerId !== hold.id) return; const d = e.clientX - hold.x; bx += d; bv = bv * 0.6 + 0.4 * d / Math.max(0.004, (e.timeStamp - hold.t) / 1000); hold.x = e.clientX; hold.t = e.timeStamp; });
+  for (const n of ['pointerup', 'pointercancel']) window.addEventListener(n, (e) => { if (hold && e.pointerId === hold.id) hold = null; });
+  narrow.addEventListener('change', strip);
+
   const SLOTS = [
     'translate(0,0) rotate(-2deg) scale(1)',
     'translate(7%,3%) rotate(5deg) scale(.95)',
@@ -55,6 +78,7 @@ const REUNION = new Date('2027-01-06T00:00:00+01:00');
     'translate(3%,7%) rotate(2deg) scale(.86)',
   ];
   function layout() {
+    if (belt) return;
     order.forEach((ci, pos) => {
       const c = cards[ci];
       c.style.transition = '';
@@ -83,7 +107,7 @@ const REUNION = new Date('2027-01-06T00:00:00+01:00');
 
   let drag = null;
   deck.addEventListener('pointerdown', (e) => {
-    if (busy) return;
+    if (busy || belt) return;
     drag = { x: e.clientX, y: e.clientY, dx: 0, moved: false, id: e.pointerId };
     lastTouch = Date.now();
   });
@@ -111,9 +135,9 @@ const REUNION = new Date('2027-01-06T00:00:00+01:00');
   deck.addEventListener('pointerup', release);
   deck.addEventListener('pointercancel', () => { drag = null; layout(); });
 
-  layout();
+  layout(); strip();
   setInterval(() => {
-    if (drag || document.hidden || !$('game-modal').hidden) return;
+    if (belt || drag || document.hidden || !$('game-modal').hidden) return;
     if (Date.now() - lastTouch < 6000) return;
     fling(flingDir); flingDir = -flingDir;
   }, 3800);
@@ -126,6 +150,12 @@ const REUNION = new Date('2027-01-06T00:00:00+01:00');
     const b = $('challenge-banner');
     b.hidden = false;
     b.textContent = `${(qs.get('by') || 'Someone').slice(0, 20)} finished a Skinny Bitch at ${BAR_NAMES[qs.get('bar')]} in ${ct.toFixed(2)} s. Beat it!`;
+  }
+
+  const match = /^[A-Za-z2-9]{6}$/.test(qs.get('match') || '') && BAR_NAMES[qs.get('bar')];
+  if (match) {
+    const b = $('challenge-banner'); b.hidden = false;
+    b.textContent = `${qs.get('host') === 'vaneska' ? 'Vaneska' : 'Erik'} is waiting for you at ${match}. Tap play to sit down.`;
   }
 
   const play = $('play');

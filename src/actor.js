@@ -3,6 +3,7 @@
 // described directly in character space (x = left, y = up, z = forward).
 import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { growHair } from './fur.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const Q = () => new THREE.Quaternion();
@@ -16,7 +17,7 @@ const ease = (t) => t * t * (3 - 2 * t);
 export class Actor {
   constructor(gltf, { female = false, glasses = false, jewellery = null } = {}) {
     this.root = new THREE.Group();
-    this.model = clone(gltf.scene);
+    this.model = clone(gltf.scene); growHair(this.model);
     this.root.add(this.model);
     this.female = female;
     this.b = {}; this.rest = {}; this.parent = {}; this.target = {};
@@ -70,27 +71,21 @@ export class Actor {
     this.b[bone].add(obj);
   }
 
-  addGlasses() {
-    const e = this.lm, g = new THREE.Group();
-    const frame = new THREE.MeshStandardMaterial({ color: 0x1c1009, roughness: 0.25 });
-    const gold = new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.25, metalness: 1 });
-    const lens = new THREE.MeshStandardMaterial({ color: 0x5a2a0c, transparent: true, opacity: 0.55, roughness: 0.05, metalness: 0.3 });
-    const z = e.eyeRi[2] + 0.017, y = e.eyeRi[1] - 0.003;
+  addGlasses() { // round tortoiseshell frames with a gold edge and amber lenses, worn low on the nose
+    const e = this.lm, g = new THREE.Group(), std = (o) => new THREE.MeshStandardMaterial(o);
+    const frame = std({ color: 0x15100c, roughness: 0.2 }), gold = std({ color: 0xd9a24a, metalness: 0.9, roughness: 0.28 });
+    const lens = std({ color: 0xb5521c, transparent: true, opacity: 0.4, roughness: 0.05, side: THREE.DoubleSide, depthWrite: false });
+    const cx = (e.eyeLo[0] + e.eyeLi[0]) / 2 + 0.0005, y = (e.eyeRi[1] + e.eyeRo[1]) / 2 - 0.0065, z = e.eyeRi[2] + 0.0155;
     for (const s of [-1, 1]) {
-      const cx = s * 0.0335;
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0245, 0.0026, 8, 28), frame); ring.scale.y = 0.92;
-      const glass = new THREE.Mesh(new THREE.CircleGeometry(0.0245, 24), lens); glass.scale.y = 0.92;
-      ring.position.set(cx, y, z); glass.position.copy(ring.position);
-      ring.rotation.y = glass.rotation.y = s * 0.16;
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.0013, 0.0013, 0.115, 6), gold);
-      arm.rotation.x = Math.PI / 2; arm.rotation.z = s * -0.10;
-      arm.position.set(s * 0.0665, y + 0.006, z - 0.062);
-      g.add(ring, glass, arm);
+      const eye = new THREE.Group(); eye.position.set(s * cx, y, z); eye.rotation.set(0.06, s * 0.2, 0);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0232, 0.0019, 8, 36), frame), edge = new THREE.Mesh(new THREE.TorusGeometry(0.0232, 0.0007, 6, 36), gold); edge.position.z = 0.0017;
+      eye.add(ring, edge, new THREE.Mesh(new THREE.CircleGeometry(0.0232, 28), lens)); eye.scale.y = 0.9;
+      const a = V(s * (cx + 0.0225), y + 0.006, z - 0.005), b = V(s * 0.0765, y + 0.013, z - 0.098), arm = new THREE.Mesh(new THREE.CylinderGeometry(0.0013, 0.0013, a.distanceTo(b), 6), frame);
+      arm.position.copy(a).lerp(b, 0.5); arm.quaternion.setFromUnitVectors(Y, b.clone().sub(a).normalize());
+      g.add(eye, arm);
     }
-    const bridge = new THREE.Mesh(new THREE.TorusGeometry(0.0095, 0.0014, 6, 12, Math.PI), gold);
-    bridge.position.set(0, y + 0.002, z + 0.002);
-    g.add(bridge);
-    this.attach('head', g, V());
+    const bridge = new THREE.Mesh(new THREE.TorusGeometry(0.0088, 0.0011, 6, 14, Math.PI), gold); bridge.position.set(0, y + 0.004, z + 0.003); bridge.scale.y = 0.45;
+    g.add(bridge); this.attach('head', g, V());
   }
 
   // ---- pose helpers (all in character space) ----
