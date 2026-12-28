@@ -9,48 +9,55 @@
 </head>
 <body>
 
-<header class="hero">
-  <p class="eyebrow">Vaneska,</p>
-  <h1 id="greeting">Hello, my love</h1>
+<main class="stage">
+  <section class="intro">
+    <p class="hello" id="greeting">Hello, my love</p>
+    <h1>Vaneska</h1>
 
-  <div class="countdown" id="countdown" aria-live="off">
-    <div class="unit"><span class="num" id="cd-d">–</span><span class="lbl">days</span></div>
-    <div class="unit"><span class="num" id="cd-h">–</span><span class="lbl">hours</span></div>
-    <div class="unit"><span class="num" id="cd-m">–</span><span class="lbl">minutes</span></div>
-    <div class="unit"><span class="num" id="cd-s">–</span><span class="lbl">seconds</span></div>
-  </div>
-  <p class="until" id="until">until I hold you again · 6 January 2027</p>
+    <div class="countdown" id="countdown">
+      <div class="unit"><span class="num" id="cd-d">–</span><span class="lbl">days</span></div>
+      <div class="unit"><span class="num" id="cd-h">–</span><span class="lbl">hours</span></div>
+      <div class="unit"><span class="num" id="cd-m">–</span><span class="lbl">min</span></div>
+      <div class="unit"><span class="num" id="cd-s">–</span><span class="lbl">sec</span></div>
+    </div>
+    <p class="until" id="until">until I hold you again · 6 January 2027</p>
 
-  <div class="clocks">
-    <div class="clock"><span class="city">Phuket</span><span class="time" id="clock-phuket">--:--</span></div>
-    <span class="heart" aria-hidden="true">❤</span>
-    <div class="clock"><span class="city">Slovakia</span><span class="time" id="clock-sk">--:--</span></div>
-  </div>
-</header>
+    <div class="clocks">
+      <div class="clock"><span class="city">Phuket</span><span class="time" id="clock-phuket">--:--</span></div>
+      <span class="heart" aria-hidden="true">❤</span>
+      <div class="clock"><span class="city">Slovakia</span><span class="time" id="clock-sk">--:--</span></div>
+    </div>
+  </section>
 
-<section class="photos" aria-label="Our photos">
-  <figure><img src="photos/1.jpg" alt="The two of us in a mirror" loading="lazy"></figure>
-  <figure><img src="photos/5.jpg" alt="The two of us in a neon elevator" loading="lazy"></figure>
-  <figure><img src="photos/3.jpg" alt="The two of us with drinks in a bar" loading="lazy"></figure>
-  <figure><img src="photos/2.jpg" alt="The two of us making faces on a plane" loading="lazy"></figure>
-  <figure><img src="photos/4.jpg" alt="The two of us at the gym" loading="lazy"></figure>
-</section>
+  <section class="deck-col" aria-label="Our photos">
+    <div class="deck" id="deck">
+      <figure class="card"><img src="photos/1.jpg" alt="The two of us in a mirror" draggable="false"></figure>
+      <figure class="card"><img src="photos/5.jpg" alt="The two of us in a neon elevator" draggable="false"></figure>
+      <figure class="card"><img src="photos/3.jpg" alt="The two of us with drinks in a bar" draggable="false"></figure>
+      <figure class="card"><img src="photos/2.jpg" alt="The two of us making faces on a plane" draggable="false"></figure>
+      <figure class="card"><img src="photos/4.jpg" alt="The two of us at the gym" draggable="false"></figure>
+    </div>
+    <div class="dots" id="dots" aria-hidden="true"></div>
+  </section>
 
-<section class="game-section">
-  <h2>Skinny Bitch Run</h2>
-  <p class="game-intro">Two bars, one mission: walk in and drink a Skinny Bitch faster than anyone.</p>
-  <p class="challenge-banner" id="challenge-banner" hidden></p>
+  <section class="play-col">
+    <p class="challenge-banner" id="challenge-banner" hidden></p>
+    <button class="play" id="play"><span class="play-ico" aria-hidden="true">▶</span> Play Skinny Bitch Run</button>
+  </section>
+</main>
 
-  <div class="game-wrap" id="game-wrap">
-    <canvas id="game" width="360" height="480"></canvas>
-    <div class="panel" id="panel"></div>
-  </div>
-  <p class="game-help">Tap where you want to walk (or use arrow keys). In the bar: tap as fast as you can.</p>
-</section>
-
-<footer>Made with love, from Slovakia to Phuket ❤</footer>
+<div class="game-modal" id="game-modal" hidden>
+  <canvas id="game"></canvas>
+  <canvas id="radar" width="220" height="220"></canvas>
+  <div class="hud-hint" id="hud-hint"></div>
+  <div class="hud-timer" id="hud-timer" hidden></div>
+  <div class="hud-big" id="hud-big" hidden></div>
+  <div class="hud-sips" id="hud-sips" hidden><span></span><span></span></div>
+  <div class="stick" id="stick" hidden><i></i></div>
+  <div class="panel" id="panel"></div>
+  <button class="game-close" id="game-close" aria-label="Close game">×</button>
+</div>
 
 <script src="app.js"></script>
-<script src="game.js"></script>
 </body>
 </html>
