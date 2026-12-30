@@ -1,7 +1,7 @@
 // The moment we see each other again. Written with an explicit offset so the
 // countdown hits zero at the same instant in every timezone.
-// Currently: midnight starting 6 January 2027, Slovak time (CET, UTC+1).
-const REUNION = new Date('2027-01-06T00:00:00+01:00');
+// Currently: 6 January 2027, 21:15 Slovak time (CET, UTC+1).
+const REUNION = new Date('2027-01-06T21:15:00+01:00');
 
 (() => {
   const $ = (id) => document.getElementById(id);
