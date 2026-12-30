@@ -7,6 +7,17 @@ const REUNION = new Date('2027-01-06T21:15:00+01:00');
   const $ = (id) => document.getElementById(id);
   const pad = (n) => String(n).padStart(2, '0');
 
+  // ---------- opening animation (tap to skip) ----------
+  const love = $('love');
+  for (let i = 0; i < 34; i++) {
+    const h = document.createElement('i'), r = Math.random;
+    h.textContent = '\u2665\uFE0E'; h.setAttribute('aria-hidden', 'true');
+    h.style.cssText = `left:${(i * 37 + r() * 12) % 100}%;font-size:${14 + r() * 34}px;color:${['#ff5d8f', '#ffb35c', '#ff8fb1', '#ffd9e4'][i % 4]};--sway:${r() * 80 - 40}px;animation-duration:${2.6 + r() * 1.8}s;animation-delay:${r() * 1.6}s`;
+    love.appendChild(h);
+  }
+  love.addEventListener('click', () => love.classList.add('bye'));
+  love.addEventListener('animationend', (e) => { if (e.target === love) love.remove(); });
+
   // ---------- greeting, clocks, countdown ----------
   // Greeting follows the clock of whoever is looking at the page.
   function greeting() {
