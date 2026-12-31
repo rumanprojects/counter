@@ -154,7 +154,7 @@ async function share() {
 }
 panel.addEventListener('click', (e) => {
   const btn = e.target.closest('button'), act = btn?.dataset.act; if (!act || busy) return;
-  if (act === 'online') hostMatch(); else if (act === 'invite') sendInvite(); else if (act === 'ready') { net?.setReady(); if (state === 'menu') lobby(); else if (state === 'result') onlineResult(); } else if (act === 'pick') begin(btn.dataset.who); else if (act === 'solo' || act === 'duel') startRound(act); else if (act === 'stand') standUp(); else if (act === 'share') share();
+  if (act === 'online') hostMatch(); else if (act === 'retry') { if (invite) connect(); else hostMatch(); } else if (act === 'invite') sendInvite(); else if (act === 'ready') { net?.setReady(); if (state === 'menu') lobby(); else if (state === 'result') onlineResult(); } else if (act === 'pick') begin(btn.dataset.who); else if (act === 'solo' || act === 'duel') startRound(act); else if (act === 'stand') standUp(); else if (act === 'share') share();
 });
 panel.addEventListener('pointerover', (e) => { const w = e.target.closest('[data-who]')?.dataset.who; if (w) hover = w; });
 let hover = null;
@@ -163,10 +163,18 @@ let hover = null;
 const other = () => (me === 'erik' ? 'vaneska' : 'erik');
 let netErr = '', opp = null; // opp: the other player's time in this round
 const inviteUrl = () => `${location.origin}${location.pathname}?match=${invite.room}&bar=${invite.bar}&host=${me}${qs.get('net') === 'local' ? '&net=local' : ''}`;
+const NET_ERR = {
+  'no-key': 'The server has no Ably key. Add ABLY_API_KEY in Vercel, then redeploy.',
+  'key-format': 'ABLY_API_KEY in Vercel is not a complete Ably key. Copy the whole key, including the part after the colon.',
+  'key-refused': 'Ably refused the key in Vercel. Copy it again from the Ably dashboard, then redeploy.',
+  'key-rights': 'The Ably key may not send messages. Use the key that has both publish and subscribe.',
+  'no-server': 'Two-phone duels only work on the published site.',
+};
+let attempt = 0;
 async function connect() {
-  netErr = ''; lobby();
+  netErr = ''; lobby(); const mine = ++attempt;
   try {
-    net = await join({ room: invite.room, host: invite.host, who: me, on: {
+    const n = await join({ room: invite.room, host: invite.host, who: me, on: {
       net: (s) => { netErr = s === 'suspended' || s === 'failed' ? 'No connection. Trying again…' : ''; if (state === 'menu' && mode === 'online') lobby(); },
       peer: (up) => { if (up && where !== 'street') { sitOnline(); sfx.clink(); } if (state === 'menu' && mode === 'online') lobby(); else if (state === 'result' && mode === 'online' && panel.innerHTML) onlineResult(); },
       ready: () => { if (state === 'menu' && mode === 'online') lobby(); else if (state === 'result' && panel.innerHTML) onlineResult(); },
@@ -175,10 +183,12 @@ async function connect() {
       sip: (left) => { const i = players.findIndex((p) => p.k !== me); if (mode === 'online' && i >= 0 && left < players[i].left) drinkAnim(i, left); },
       done: (t) => { if (mode !== 'online' || opp != null) return; opp = t; const i = players.findIndex((p) => p.k !== me); if (i >= 0) drinkAnim(i, 0); if (state === 'drink') finish(); else if (state === 'result' && panel.innerHTML) onlineResult(); },
     } });
-  } catch (e) { net = null; netErr = e.message === 'not-configured' ? 'Two-phone duels are not switched on yet (the Ably key is missing on the server).' : e.message === 'no-server' ? 'Two-phone duels only work on the published site.' : 'Could not connect. Check the internet and try again.'; }
+    if (mine !== attempt) { n.close(); return; } net = n; if (n.alive()) sitOnline(); // left the bar meanwhile
+  } catch (e) {
+    if (mine !== attempt) return; net = null; netErr = (NET_ERR[e.message] || 'Could not connect. Check the internet and try again.') + (e.code ? ` (${e.code})` : ''); }
   if (state === 'menu') lobby();
 }
-function leaveMatch() { net?.close(); net = null; }
+function leaveMatch() { attempt++; net?.close(); net = null; }
 function hostMatch() { leaveMatch(); invite = { room: newRoom(), bar: where, who: me, host: true }; remember(invite); mode = 'online'; connect(); }
 function joinInvite() { // opened from a link: straight to the bar stool
   const v = invite; begin(v.who); remember(v); worldReady(v.bar); where = v.bar; worlds[v.bar].scene.add(hero.root); resetGlasses(worlds[v.bar]); openMenu(); mode = 'online'; sfx.place('bar'); title(BARS[v.bar].name); connect();
@@ -188,7 +198,7 @@ function seats() { const l = worlds[where].bar.dir > 0 ? 0 : 1; return { vaneska
 function sitOnline() { if (state === 'drink' || state === 'countdown') return; const s = seats(); sitDown(hero, s[me]); if (net?.alive()) sitDown(actors[other()], s[other()]); view.cut = true; }
 function lobby() {
   if (state !== 'menu') return; const b = BARS[where], up = net && net.alive(), name = CHARS[other()].name;
-  if (netErr) { show(`<h3>${b.name}</h3><p>${netErr}</p><div class="btns"><button data-act="solo">Drink solo</button><button data-act="stand">Get up</button></div>`); return; }
+  if (netErr) { show(`<h3>${b.name}</h3><p>${netErr}</p><div class="btns">${net ? '' : '<button class="primary" data-act="retry">Try again</button>'}<button data-act="solo">Drink solo</button><button data-act="stand">Get up</button></div>`); return; }
   if (!net) { show(`<h3>${b.name}</h3><p>Connecting…</p><div class="btns"><button data-act="stand">Get up</button></div>`); return; }
   if (!up) { show(`<h3>Waiting for ${name}</h3><p>${invite.host ? `Send ${name} the link. It opens right here at the bar.` : `${name} is not at the bar right now.`}</p><div class="btns">${invite.host ? '<button class="primary" data-act="invite">Send the link</button>' : ''}<button data-act="stand">Get up</button></div>`); return; }
   show(`<h3>${name} is here!</h3><p>${net.ready ? `Waiting for ${name} to be ready…` : net.peerReady ? `${name} is ready. Are you?` : `First to finish ${b.sips} sips wins.`}</p><div class="btns">${net.ready ? '' : '<button class="primary" data-act="ready">I\'m ready</button>'}<button data-act="stand">Get up</button></div>`);
@@ -477,7 +487,7 @@ function map() {
   mark(DOORS.kozicka.x, DOORS.kozicka.z, '#ffb84d', 'K'); mark(DOORS.bukowski.x, DOORS.bukowski.z, '#e8907a', 'B'); if (state === 'walk') mark(worlds.street.drive.g.position.x, worlds.street.drive.g.position.z, '#8fc7ff', '▴');
   g.translate(R, R); g.rotate(-(state === 'drive' ? wrap(worlds.street.drive.g.rotation.y - y) : wrap(heading - y))); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, -12); g.lineTo(-8, 9); g.lineTo(0, 4); g.lineTo(8, 9); g.fill(); g.restore();
 }
-function close() { if (net) { leaveMatch(); if (mode === 'online' && state !== 'select') standUp(); } running = false; modal.hidden = true; document.body.classList.remove('playing'); stopInput(); sfx.motor(false); sfx.pause(); }
+function close() { if (net || mode === 'online') { leaveMatch(); if (mode === 'online' && state !== 'select') standUp(); } running = false; modal.hidden = true; document.body.classList.remove('playing'); stopInput(); sfx.motor(false); sfx.pause(); }
 $('game-close').addEventListener('click', close);
 export async function open() {
   modal.hidden = false; document.body.classList.add('playing'); resize();

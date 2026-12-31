@@ -8,15 +8,22 @@ async function transport(room, onMessage, onState) {
     const c = new BroadcastChannel('match:' + room); c.onmessage = (e) => onMessage(e.data); onState('connected');
     return { send: (d) => c.postMessage(d), close: () => c.close() };
   }
-  const url = `api/ably?room=${room}`, probe = await fetch(url);
-  if (probe.status === 503) throw new Error('not-configured');
-  if (!probe.ok) throw new Error('no-server');
-  let first; try { first = await probe.json(); } catch { throw new Error('no-server'); }
+  const problem = (reason, code) => Object.assign(new Error(reason), { code });
+  const token = async () => {
+    const r = await fetch(`api/ably?room=${room}`, { signal: AbortSignal.timeout?.(12000) });
+    let b = null; try { b = await r.json(); } catch { /* not our function */ }
+    if (!b || (!r.ok && !b.reason)) throw problem('no-server', r.status);
+    if (!r.ok) throw problem(b.reason, b.code);
+    return b;
+  };
+  let first = await token(); // says at once when the key is missing or wrong
   const { Realtime } = await import('./ably.js');
-  const client = new Realtime({ echoMessages: false, authCallback: async (_, done) => { try { const t = first || await (await fetch(url)).json(); first = null; done(null, t); } catch (e) { done(String(e), null); } } });
-  client.connection.on((s) => onState(s.current));
+  const client = new Realtime({ echoMessages: false, authCallback: (_, done) => { const t = first; first = null; (t ? Promise.resolve(t) : token()).then((v) => done(null, v), (e) => done(e.message, null)); } });
+  let why = null;
+  client.connection.on((s) => { if (s.reason) why = s.reason; onState(s.current); });
   const ch = client.channels.get('match:' + room);
-  await ch.subscribe('m', (m) => onMessage(m.data));
+  let timer; const late = new Promise((_, no) => { timer = setTimeout(() => no(problem('timeout', why && why.code)), 15000); });
+  try { await Promise.race([ch.subscribe('m', (m) => onMessage(m.data)), late]); } catch (e) { client.close(); throw e.message === 'timeout' ? e : problem('ably', e.code); } finally { clearTimeout(timer); }
   return { send: (d) => { ch.publish('m', d).catch(() => {}); }, close: () => client.close() };
 }
 
