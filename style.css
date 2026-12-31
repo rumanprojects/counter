@@ -252,6 +252,7 @@ body.playing { overflow: hidden; }
 .hud-sips { bottom: 4.6rem; display: flex; font-size: 1.35rem; line-height: 1.15; white-space: pre-line; }
 .hud-sips span { flex: 1; }
 .hud-sips span:empty { display: none; }
+.hud-sips span.on { color: var(--amber); }
 .panel {
   position: absolute;
   left: 0; right: 0; bottom: 0;

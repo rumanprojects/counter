@@ -166,7 +166,7 @@ const REUNION = new Date('2027-01-06T21:15:00+01:00');
   const match = /^[A-Za-z2-9]{6}$/.test(qs.get('match') || '') && BAR_NAMES[qs.get('bar')];
   if (match) {
     const b = $('challenge-banner'); b.hidden = false;
-    b.textContent = `${qs.get('host') === 'vaneska' ? 'Vaneska' : 'Erik'} is waiting for you at ${match}. Tap play to sit down.`;
+    b.textContent = `${qs.get('host') === 'vaneska' ? 'Vaneska' : 'Erik'} is waiting for you at ${match}${qs.get('game') === 'ttt' ? ' to play Tic Tac Toe' : ''}. Tap play to sit down.`;
   }
 
   const play = $('play');

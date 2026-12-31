@@ -13,6 +13,7 @@ import { pushOut } from './build.js';
 import * as sfx from './audio.js';
 import { route } from './nav.js';
 import { join, newRoom } from './net.js';
+import { createBoard, botMove, lineOf, full } from './ttt.js';
 
 const $ = (id) => document.getElementById(id);
 const modal = $('game-modal'), cv = $('game'), panel = $('panel'), fade = $('fade');
@@ -20,6 +21,7 @@ const hint = $('hud-hint'), hudTimer = $('hud-timer'), hudBig = $('hud-big'), hu
 const pedals = $('pedals'), radar = $('radar'), rctx = radar.getContext('2d'), bAct = $('btn-act');
 const BARS = { kozicka: { name: 'Kozička', sips: 25, make: kozicka }, bukowski: { name: 'Bukowski', sips: 40, make: bukowski } };
 const CHARS = { vaneska: { name: 'Vaneska', female: true }, erik: { name: 'Erik', glasses: true } };
+const GAMES = { drink: 'Skinny Bitch', ttt: 'Tic Tac Toe' };
 const { lerp, clamp } = THREE.MathUtils;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const damp = (a, b, k, dt) => lerp(a, b, 1 - Math.exp(-k * dt));
@@ -31,11 +33,11 @@ const qs = new URLSearchParams(location.search);
 let challenge = null;
 { const t = parseFloat(qs.get('t')), b = qs.get('bar'); if (Object.hasOwn(BARS, b || '') && t > 0 && t < 600) challenge = { bar: b, t, by: (qs.get('by') || 'Someone').slice(0, 20) }; }
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
-// ---------- duel on two phones (?match=ABC234&bar=kozicka&host=erik) ----------
+// ---------- duel on two phones (?match=ABC234&bar=kozicka&host=erik&game=ttt) ----------
 const ROOM = /^[A-Z2-9]{6}$/;
 let invite = null, net = null;
-{ const m = (qs.get('match') || '').toUpperCase(), b = qs.get('bar'); if (ROOM.test(m) && Object.hasOwn(BARS, b || '')) invite = { room: m, bar: b, who: qs.get('host') === 'vaneska' ? 'erik' : 'vaneska', host: false }; }
-try { const v = JSON.parse(sessionStorage.getItem('sb_match') || 'null'); if (v && ROOM.test(v.room) && Object.hasOwn(BARS, v.bar) && Object.hasOwn(CHARS, v.who) && (!invite || invite.room === v.room)) invite = v; } catch { /* private mode */ }
+{ const m = (qs.get('match') || '').toUpperCase(), b = qs.get('bar'); if (ROOM.test(m) && Object.hasOwn(BARS, b || '')) invite = { room: m, bar: b, who: qs.get('host') === 'vaneska' ? 'erik' : 'vaneska', host: false, game: qs.get('game') === 'ttt' ? 'ttt' : 'drink' }; }
+try { const v = JSON.parse(sessionStorage.getItem('sb_match') || 'null'); if (v && ROOM.test(v.room) && Object.hasOwn(BARS, v.bar) && Object.hasOwn(CHARS, v.who) && (!invite || invite.room === v.room)) invite = { ...v, game: v.game === 'ttt' ? 'ttt' : 'drink' }; } catch { /* private mode */ }
 const remember = (v) => { try { if (v) sessionStorage.setItem('sb_match', JSON.stringify(v)); else sessionStorage.removeItem('sb_match'); } catch { /* private mode */ } };
 const bestOf = (b) => parseFloat(store.get('sb_best_' + b)) || null;
 
@@ -133,20 +135,24 @@ function ring(scene, x, z, c = 0xffc45e) { const m = new THREE.Mesh(new THREE.To
 // ---------- panels ----------
 function show(html, full) { panel.className = 'panel' + (full ? ' full' : ''); panel.innerHTML = html; }
 function menuPanel() {
-  const b = BARS[where], best = bestOf(where), ch = challenge && challenge.bar === where ? `<p>${esc(challenge.by)}'s time to beat: <b>${challenge.t.toFixed(2)} s</b></p>` : '';
-  show(`<h3>${b.name}</h3><p>One Skinny Bitch, ${b.sips} sips. Tap as fast as you can.</p>${best ? `<p>Your best here: <b>${best.toFixed(2)} s</b></p>` : ''}${ch}
-    <div class="btns"><button class="primary" data-act="solo">Drink solo</button><button class="primary" data-act="online">Duel on two phones</button><button data-act="duel">Duel on one phone</button><button data-act="stand">Not now</button></div>`);
+  show(`<h3>${BARS[where].name}</h3><p>What are we playing?</p>
+    <div class="btns"><button class="primary" data-act="game" data-game="drink">${GAMES.drink}</button><button class="primary" data-act="game" data-game="ttt">${GAMES.ttt}</button><button data-act="stand">Not now</button></div>`);
+}
+function modePanel() {
+  const b = BARS[where], best = bestOf(where), t3 = game === 'ttt', ch = challenge && challenge.bar === where ? `<p>${esc(challenge.by)}'s time to beat: <b>${challenge.t.toFixed(2)} s</b></p>` : '';
+  show(`<h3>${GAMES[game]}</h3>${t3 ? '<p>Three in a row wins. The loser takes a sip.</p>' : `<p>One glass, ${b.sips} sips. Tap as fast as you can.</p>${best ? `<p>Your best here: <b>${best.toFixed(2)} s</b></p>` : ''}${ch}`}
+    <div class="btns"><button class="primary" data-act="solo">${t3 ? `Play against ${CHARS[other()].name}` : 'Drink solo'}</button><button class="primary" data-act="online">${t3 ? 'Play' : 'Duel'} on two phones</button><button data-act="duel">${t3 ? 'Play' : 'Duel'} on one phone</button><button data-act="menu">Back</button></div>`);
 }
 function resultPanel() {
-  const b = BARS[where]; if (mode === 'online') { onlineResult(); return; }
+  if (game === 'ttt') { tttResult(); return; } const b = BARS[where]; if (mode === 'online') { onlineResult(); return; }
   if (mode === 'duel') {
     const w = players[0].done != null ? 0 : 1, names = ['Vaneska', 'Erik'];
-    show(`<h3>${names[w]} wins!</h3><div class="big">${players[w].done.toFixed(2)} s</div><p>${names[1 - w]} still had ${players[1 - w].left} sips left.</p><div class="btns"><button class="primary" data-act="duel">Rematch</button><button data-act="stand">Get up</button></div>`); return;
+    show(`<h3>${names[w]} wins!</h3><div class="big">${players[w].done.toFixed(2)} s</div><p>${names[1 - w]} still had ${players[1 - w].left} sips left.</p><div class="btns"><button class="primary" data-act="duel">Rematch</button><button data-act="switch">Other game</button><button data-act="stand">Get up</button></div>`); return;
   }
   const t = players[0].done, prev = bestOf(where), isBest = !prev || t < prev; if (isBest) store.set('sb_best_' + where, t.toFixed(2));
   let ch = ''; if (challenge && challenge.bar === where) ch = t < challenge.t ? `<p class="good">You beat ${esc(challenge.by)} by ${(challenge.t - t).toFixed(2)} s!</p>` : `<p>${esc(challenge.by)} is still ${(t - challenge.t).toFixed(2)} s faster.</p>`;
   show(`<h3>Glass empty!</h3><div class="big">${t.toFixed(2)} s</div><p>${(b.sips / t).toFixed(1)} sips per second${isBest ? ' · <span class="good">new best!</span>' : ` · best ${prev.toFixed(2)} s`}</p>${ch}
-    <div class="btns"><button class="primary" data-act="share">Send as challenge</button><button data-act="solo">Again</button><button data-act="stand">Get up</button></div>`);
+    <div class="btns"><button class="primary" data-act="share">Send as challenge</button><button data-act="solo">Again</button><button data-act="switch">Other game</button><button data-act="stand">Get up</button></div>`);
 }
 async function share() {
   const t = players[0].done.toFixed(2), url = `${location.origin}${location.pathname}?bar=${where}&t=${t}&by=${encodeURIComponent(CHARS[me].name)}`, msg = `I finished a Skinny Bitch at ${BARS[where].name} in ${t} s. Beat me ❤`, btn = panel.querySelector('[data-act="share"]');
@@ -154,7 +160,7 @@ async function share() {
 }
 panel.addEventListener('click', (e) => {
   const btn = e.target.closest('button'), act = btn?.dataset.act; if (!act || busy) return;
-  if (act === 'online') hostMatch(); else if (act === 'retry') { if (invite) connect(); else hostMatch(); } else if (act === 'invite') sendInvite(); else if (act === 'ready') { net?.setReady(); if (state === 'menu') lobby(); else if (state === 'result') onlineResult(); } else if (act === 'pick') begin(btn.dataset.who); else if (act === 'solo' || act === 'duel') startRound(act); else if (act === 'stand') standUp(); else if (act === 'share') share();
+  if (act === 'game') { game = btn.dataset.game; modePanel(); } else if (act === 'menu') menuPanel(); else if (act === 'switch') { standUp(); openMenu(); } else if (act === 'online') hostMatch(); else if (act === 'retry') { if (invite) connect(); else hostMatch(); } else if (act === 'invite') sendInvite(); else if (act === 'ready') { net?.setReady(); if (state === 'menu') lobby(); else if (state === 'result') resultPanel(); } else if (act === 'pick') begin(btn.dataset.who); else if (act === 'solo' || act === 'duel') startRound(act); else if (act === 'stand') standUp(); else if (act === 'share') share();
 });
 panel.addEventListener('pointerover', (e) => { const w = e.target.closest('[data-who]')?.dataset.who; if (w) hover = w; });
 let hover = null;
@@ -162,7 +168,7 @@ let hover = null;
 // ---------- two phones ----------
 const other = () => (me === 'erik' ? 'vaneska' : 'erik');
 let netErr = '', opp = null; // opp: the other player's time in this round
-const inviteUrl = () => `${location.origin}${location.pathname}?match=${invite.room}&bar=${invite.bar}&host=${me}${qs.get('net') === 'local' ? '&net=local' : ''}`;
+const inviteUrl = () => `${location.origin}${location.pathname}?match=${invite.room}&bar=${invite.bar}&host=${me}${invite.game === 'ttt' ? '&game=ttt' : ''}${qs.get('net') === 'local' ? '&net=local' : ''}`;
 const NET_ERR = {
   'no-key': 'The server has no Ably key. Add ABLY_API_KEY in Vercel, then redeploy.',
   'key-format': 'ABLY_API_KEY in Vercel is not a complete Ably key. Copy the whole key, including the part after the colon.',
@@ -176,12 +182,13 @@ async function connect() {
   try {
     const n = await join({ room: invite.room, host: invite.host, who: me, on: {
       net: (s) => { netErr = s === 'suspended' || s === 'failed' ? 'No connection. Trying again…' : ''; if (state === 'menu' && mode === 'online') lobby(); },
-      peer: (up) => { if (up && where !== 'street') { sitOnline(); sfx.clink(); } if (state === 'menu' && mode === 'online') lobby(); else if (state === 'result' && mode === 'online' && panel.innerHTML) onlineResult(); },
-      ready: () => { if (state === 'menu' && mode === 'online') lobby(); else if (state === 'result' && panel.innerHTML) onlineResult(); },
+      peer: (up, _, back) => { if (state === 'ttt') { tttPeer(up, back); return; } if (up && where !== 'street') { sitOnline(); sfx.clink(); } if (state === 'menu' && mode === 'online') lobby(); else if (state === 'result' && mode === 'online' && panel.innerHTML) resultPanel(); },
+      ready: () => { if (state === 'menu' && mode === 'online') lobby(); else if (state === 'result' && panel.innerHTML) resultPanel(); },
       full: () => { netErr = 'This match already has two players.'; leaveMatch(); lobby(); },
-      start: (round, at) => { opp = null; startRound('online', performance.now() + (at - Date.now())); },
+      start: (round, at) => { opp = null; startRound('online', performance.now() + (at - Date.now()), round); },
+      board: tttRemote,
       sip: (left) => { const i = players.findIndex((p) => p.k !== me); if (mode === 'online' && i >= 0 && left < players[i].left) drinkAnim(i, left); },
-      done: (t) => { if (mode !== 'online' || opp != null) return; opp = t; const i = players.findIndex((p) => p.k !== me); if (i >= 0) drinkAnim(i, 0); if (state === 'drink') finish(); else if (state === 'result' && panel.innerHTML) onlineResult(); },
+      done: (t) => { if (mode !== 'online' || opp != null) return; opp = t; const i = players.findIndex((p) => p.k !== me); if (i >= 0) drinkAnim(i, 0); if (state === 'drink') finish(); else if (state === 'result' && panel.innerHTML) resultPanel(); },
     } });
     if (mine !== attempt) { n.close(); return; } net = n; if (n.alive()) sitOnline(); // left the bar meanwhile
   } catch (e) {
@@ -189,22 +196,22 @@ async function connect() {
   if (state === 'menu') lobby();
 }
 function leaveMatch() { attempt++; net?.close(); net = null; }
-function hostMatch() { leaveMatch(); invite = { room: newRoom(), bar: where, who: me, host: true }; remember(invite); mode = 'online'; connect(); }
+function hostMatch() { leaveMatch(); invite = { room: newRoom(), bar: where, who: me, host: true, game }; remember(invite); mode = 'online'; connect(); }
 function joinInvite() { // opened from a link: straight to the bar stool
-  const v = invite; begin(v.who); remember(v); worldReady(v.bar); where = v.bar; worlds[v.bar].scene.add(hero.root); resetGlasses(worlds[v.bar]); openMenu(); mode = 'online'; sfx.place('bar'); title(BARS[v.bar].name); connect();
+  const v = invite; game = v.game; begin(v.who); remember(v); worldReady(v.bar); where = v.bar; worlds[v.bar].scene.add(hero.root); resetGlasses(worlds[v.bar]); openMenu(); mode = 'online'; sfx.place('bar'); title(BARS[v.bar].name); connect();
 }
 const worldReady = (k) => world(k);
 function seats() { const l = worlds[where].bar.dir > 0 ? 0 : 1; return { vaneska: l, erik: 1 - l }; } // Vaneska always on the left of the picture
-function sitOnline() { if (state === 'drink' || state === 'countdown') return; const s = seats(); sitDown(hero, s[me]); if (net?.alive()) sitDown(actors[other()], s[other()]); view.cut = true; }
+function sitOnline() { if (state === 'drink' || state === 'countdown' || state === 'ttt') return; const s = seats(); sitDown(hero, s[me]); if (net?.alive()) sitDown(actors[other()], s[other()]); view.cut = true; }
 function lobby() {
   if (state !== 'menu') return; const b = BARS[where], up = net && net.alive(), name = CHARS[other()].name;
-  if (netErr) { show(`<h3>${b.name}</h3><p>${netErr}</p><div class="btns">${net ? '' : '<button class="primary" data-act="retry">Try again</button>'}<button data-act="solo">Drink solo</button><button data-act="stand">Get up</button></div>`); return; }
+  if (netErr) { show(`<h3>${b.name}</h3><p>${netErr}</p><div class="btns">${net ? '' : '<button class="primary" data-act="retry">Try again</button>'}<button data-act="solo">Play solo</button><button data-act="stand">Get up</button></div>`); return; }
   if (!net) { show(`<h3>${b.name}</h3><p>Connecting…</p><div class="btns"><button data-act="stand">Get up</button></div>`); return; }
   if (!up) { show(`<h3>Waiting for ${name}</h3><p>${invite.host ? `Send ${name} the link. It opens right here at the bar.` : `${name} is not at the bar right now.`}</p><div class="btns">${invite.host ? '<button class="primary" data-act="invite">Send the link</button>' : ''}<button data-act="stand">Get up</button></div>`); return; }
-  show(`<h3>${name} is here!</h3><p>${net.ready ? `Waiting for ${name} to be ready…` : net.peerReady ? `${name} is ready. Are you?` : `First to finish ${b.sips} sips wins.`}</p><div class="btns">${net.ready ? '' : '<button class="primary" data-act="ready">I\'m ready</button>'}<button data-act="stand">Get up</button></div>`);
+  show(`<h3>${name} is here!</h3><p>${net.ready ? `Waiting for ${name} to be ready…` : net.peerReady ? `${name} is ready. Are you?` : game === 'ttt' ? `Tic Tac Toe: you play the ${STONES[me]}.` : `First to finish ${b.sips} sips wins.`}</p><div class="btns">${net.ready ? '' : '<button class="primary" data-act="ready">I\'m ready</button>'}<button data-act="stand">Get up</button></div>`);
 }
 async function sendInvite() {
-  const url = inviteUrl(), msg = `I'm waiting for you at ${BARS[invite.bar].name}. One Skinny Bitch, you and me ❤`, btn = panel.querySelector('[data-act="invite"]');
+  const url = inviteUrl(), msg = `I'm waiting for you at ${BARS[invite.bar].name}. ${invite.game === 'ttt' ? 'One round of Tic Tac Toe' : 'One Skinny Bitch'}, you and me ❤`, btn = panel.querySelector('[data-act="invite"]');
   try { if (navigator.share) { await navigator.share({ text: msg, url }); return; } await navigator.clipboard.writeText(`${msg} ${url}`); if (btn) btn.textContent = 'Link copied!'; } catch (e) { if (e && e.name === 'AbortError') return; window.prompt('Copy this link:', url); }
 }
 function onlineResult() {
@@ -214,10 +221,56 @@ function onlineResult() {
     <div class="btns">${up && !net.ready ? '<button class="primary" data-act="ready">Rematch</button>' : ''}<button data-act="stand">Get up</button></div>`);
 }
 
+// ---------- Tic Tac Toe ----------
+const STONES = { vaneska: 'limes', erik: 'straws' }, MARK = { vaneska: 'O', erik: 'X' };
+let game = 'drink', tt = null, ttRound = 0, score = { vaneska: 0, erik: 0 };
+const board = () => { const w = worlds[where]; if (!w.board) { const b = w.bar; w.board = createBoard(b.dir); w.board.root.position.set(b.glassX + b.dir * 0.02, b.y + 0.002, (b.z[0] + b.z[1]) / 2); w.scene.add(w.board.root); } return w.board; };
+const tttOn = () => game === 'ttt' && (state === 'ttt' || state === 'result');
+function startTtt(round) {
+  ttRound = round || ttRound + 1; board().clear(); tt = { cells: Array(9).fill(null), turn: ttRound % 2 ? 'vaneska' : 'erik', winner: null }; // they take turns starting
+  state = 'ttt'; view.cut = true; show(''); hud(); tttHud(); sfx.clink(); bot();
+}
+function tttHud() {
+  const s = hudSips.children; ['vaneska', 'erik'].forEach((k, i) => { s[i].textContent = `${CHARS[k].name}\n${STONES[k]} · ${score[k]}`; s[i].classList.toggle('on', state === 'ttt' && tt.turn === k); });
+  if (state === 'ttt') hint.textContent = mode === 'duel' ? `${CHARS[tt.turn].name}'s turn` : tt.turn === me ? 'Your turn' : `${CHARS[tt.turn].name} is thinking…`;
+}
+function place3(k, i) { // returns true when the move was legal
+  if (state !== 'ttt' || tt.turn !== k || !(i >= 0 && i < 9) || tt.cells[i]) return false;
+  tt.cells[i] = k; board().put(i, k); sfx.clink(); const line = lineOf(tt.cells);
+  if (line || full(tt.cells)) tttEnd(line ? k : null, line); else { tt.turn = k === 'erik' ? 'vaneska' : 'erik'; tttHud(); bot(); }
+  return true;
+}
+function tttTap(i) { const k = mode === 'duel' ? tt.turn : me; if (panel.innerHTML) return; if (place3(k, i) && mode === 'online') net?.move(tt.cells.map((c) => (c ? MARK[c] : '-')).join('')); }
+function bot() { if (mode !== 'solo' || tt.turn === me) return; const t = tt; setTimeout(() => { if (tt === t && state === 'ttt' && mode === 'solo') place3(other(), botMove(t.cells, other(), me)); }, 750 + Math.random() * 700); }
+function tttRemote(b) { // the other phone's board: accept exactly one new stone of theirs
+  if (state !== 'ttt' || mode !== 'online' || !/^[XO-]{9}$/.test(b)) return;
+  let add = -1; for (let i = 0; i < 9; i++) { const c = tt.cells[i] ? MARK[tt.cells[i]] : '-'; if (b[i] === c) continue; if (c !== '-' || b[i] !== MARK[other()] || add >= 0) return; add = i; }
+  if (add >= 0) place3(other(), add);
+}
+function tttPeer(up, back) {
+  const name = CHARS[other()].name;
+  if (back) { state = 'menu'; score = { vaneska: 0, erik: 0 }; sitOnline(); hud(); lobby(); return; } // their page was reloaded: start over
+  show(up ? '' : `<h3>${name} is gone</h3><p>Waiting for ${name} to come back…</p><div class="btns"><button data-act="stand">Get up</button></div>`);
+}
+function tttEnd(winner, line) {
+  tt.winner = winner; board().line = line; state = 'result'; if (winner) score[winner]++; hud(); tttHud();
+  if (winner) { const d = actors[winner === 'erik' ? 'vaneska' : 'erik'].drink; setTimeout(() => { if (state === 'result' && d) { d.want = 1; d.last = performance.now() + 700; d.kick = 1; d.tiltTo = Math.min(0.6, (d.tiltTo || 0) + 0.3); d.glass.userData.set(1 - d.tiltTo); sfx.sip(); } }, 700); setTimeout(sfx.win, 250); }
+  const t = tt; setTimeout(() => { if (tt === t && state === 'result') tttResult(); }, 1500);
+}
+function tttResult() {
+  const w = tt.winner, name = CHARS[other()].name, up = net && net.alive(), online = mode === 'online';
+  const head = !w ? 'It\'s a draw!' : mode === 'duel' || w !== me ? `${CHARS[w].name} wins!` : 'You win!', loser = w && (w === 'erik' ? 'vaneska' : 'erik');
+  const note = !online ? '' : !up ? `<p>${name} has left the bar.</p>` : net.ready ? `<p>Waiting for ${name}…</p>` : net.peerReady ? `<p class="good">${name} wants to play again!</p>` : '';
+  show(`<h3>${head}</h3><p>${w ? (loser === me && mode !== 'duel' ? 'You take a sip.' : `${CHARS[loser].name} takes a sip.`) : 'Nobody drinks.'} Vaneska ${score.vaneska} : ${score.erik} Erik</p>${note}
+    <div class="btns">${online ? (up && !net.ready ? '<button class="primary" data-act="ready">Play again</button>' : '') : `<button class="primary" data-act="${mode}">Play again</button><button data-act="switch">Other game</button>`}<button data-act="stand">Get up</button></div>`);
+}
+
 function hud() {
-  const drinking = state === 'drink' || state === 'result';
+  const drinking = state === 'drink' || (state === 'result' && game === 'drink');
+  if (where !== 'street' && worlds[where].board) worlds[where].board.root.visible = tttOn();
+  for (const c of hudSips.children) c.classList.remove('on');
   radar.hidden = !(where === 'street' && (state === 'walk' || state === 'drive'));
-  hudTimer.hidden = !drinking; hudBig.hidden = state !== 'countdown'; hudSips.hidden = !(state === 'drink' || state === 'countdown');
+  hudTimer.hidden = !drinking; hudBig.hidden = state !== 'countdown'; hudSips.hidden = !(state === 'drink' || state === 'countdown' || state === 'ttt');
   pedals.hidden = !(state === 'drive' && touch); bAct.hidden = true; if (state !== 'walk') stopWalk();
   if (state !== 'walk' && state !== 'drive') hint.textContent = state === 'drink' ? 'Tap! Tap! Tap!' : '';
   $('hud-seek').hidden = state !== 'drink' || mode !== 'solo';
@@ -251,15 +304,16 @@ function sitDown(a, i) {
   const g = w.glasses[i]; g.visible = true; g.userData.set(1);
   a.drink = { rest: V(b.glassX, b.y + 0.075, b.z[i] + b.dir * 0.09), lift: 0, want: 0, tilt: 0, glass: g, last: 0 };
 }
-function openMenu() { state = 'menu'; mode = 'solo'; stopInput(); const w = worlds[where]; w.ring.visible = w.out.visible = false; sitDown(hero, 0); view.cut = true; hud(); if (invite) return; menuPanel(); }
+function openMenu() { state = 'menu'; mode = 'solo'; ttRound = 0; score = { vaneska: 0, erik: 0 }; stopInput(); const w = worlds[where]; w.ring.visible = w.out.visible = false; sitDown(hero, 0); view.cut = true; hud(); if (invite) return; menuPanel(); }
 function standUp() {
   if (mode === 'online') { leaveMatch(); invite = null; remember(null); mode = 'solo'; }
   const w = worlds[where]; for (const k in actors) { actors[k].sit = null; actors[k].drink = null; actors[k].dk = 0; if (actors[k] !== hero) actors[k].root.removeFromParent(); }
   resetGlasses(w); pos.set(w.spot.x, 0, w.spot.z); if (w.bar.dir > 0) pos.x -= 0.5; else pos.x += 0.55; heading = view.yaw = 0; state = 'walk'; armed = false; show(''); view.snap = true; hud();
 }
-function startRound(m, at = 0) {
+function startRound(m, at = 0, round = 0) {
   if (mode === 'online' && m !== 'online') { leaveMatch(); invite = null; remember(null); }
   mode = m; const n = BARS[where].sips, w = worlds[where];
+  if (game === 'ttt') { const s = seats(); for (const k in s) if (!actors[k].drink || actors[k].root.parent !== w.scene || state === 'menu') sitDown(actors[k], s[k]); players = []; startTtt(round); return; }
   players = (m !== 'solo' ? ['vaneska', 'erik'] : [me]).map((k) => ({ k, left: n, done: null }));
   if (m !== 'solo') { const s = seats(); for (const k in s) sitDown(actors[k], s[k]); } else { for (const k in actors) if (k !== me) { actors[k].root.removeFromParent(); actors[k].drink = null; } sitDown(hero, 0); w.glasses[1].visible = false; }
   state = 'countdown'; tCount = at ? at - 3000 : performance.now(); lastBeep = 0; elapsed = 0; view.cut = true; show(''); hud(); sipsHud();
@@ -285,6 +339,7 @@ const mySeat = () => (mode === 'online' ? players.findIndex((p) => p.k === me) :
 cv.addEventListener('pointerdown', (e) => {
   e.preventDefault(); if (busy) return;
   if (state === 'drink') { sip(mode === 'duel' ? (e.clientX > modal.clientWidth / 2 ? 1 : 0) : mySeat()); return; }
+  if (state === 'ttt') { aim(e.clientX, e.clientY); tttTap(board().cell(ray)); return; }
   if ((state !== 'walk' && state !== 'drive') || lookId !== null) return;
   cv.setPointerCapture?.(e.pointerId); lookId = e.pointerId; lookP = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), drag: false };
 });
@@ -306,8 +361,9 @@ function targets() { // big, thumb-friendly things to tap
   return [[koz ? box(0.35, 0.05, -7, 3, 2.9, 3) : box(-4, 0.05, -3.1, -0.9, 3.2, 2.5), 'seat', w.spot], [box(w.spot.x - 0.45, 0, w.spot.z - 0.45, w.spot.x + 0.45, 0.1, w.spot.z + 0.45), 'seat', w.spot], [box(w.exit.x - 0.9, 0, w.exit.z - 0.35, w.exit.x + 0.9, 2.5, w.exit.z + 0.7), 'exit', w.exit]];
 }
 const roam = () => { const w = worlds[where]; return where === 'street' ? { x0: -END - 1, x1: END + 1, z0: -FRONT + 0.68, z1: FRONT - 0.68 } : { x0: w.bounds.x0 - 0.1, x1: w.bounds.x1, z0: w.bounds.z0, z1: w.exit.z + 0.05 }; };
+function aim(px, py) { const rc = cv.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2((px - rc.left) / rc.width * 2 - 1, 1 - (py - rc.top) / rc.height * 2), cam); }
 function walkTo(px, py) {
-  const rc = cv.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2((px - rc.left) / rc.width * 2 - 1, 1 - (py - rc.top) / rc.height * 2), cam);
+  aim(px, py);
   const o = ray.ray.origin, d = ray.ray.direction, b = roam(), hit = V();
   let far = d.y < -0.001 ? (pos.y - o.y) / d.y : 40; far = Math.min(far, 40); // sky: just walk that way
   for (const [c, lo, hi] of [['x', b.x0, b.x1], ['z', b.z0, b.z1]]) { if (d[c] < 0) far = Math.min(far, Math.max(0, (lo - o[c]) / d[c])); if (d[c] > 0) far = Math.min(far, Math.max(0, (hi - o[c]) / d[c])); }
@@ -341,6 +397,7 @@ window.addEventListener('keydown', (e) => {
   if (!running) return; const k = norm(e); if (k === 'Escape') { close(); return; }
   if ((state === 'walk' || state === 'drive') && MOVE.includes(k)) { keys.add(k); e.preventDefault(); }
   if (e.repeat) return; if (k === 'e' || k === 'f') action();
+  if (state === 'ttt' && k >= '1' && k <= '9') tttTap(k - 1);
   if (state === 'drink') { if (mode === 'solo' && (k === ' ' || k === 'Enter')) { sip(0); e.preventDefault(); } if (mode === 'duel' && k === 'a') sip(0); if (mode === 'duel' && k === 'l') sip(1); }
 });
 window.addEventListener('keyup', (e) => keys.delete(norm(e))); window.addEventListener('blur', () => keys.clear());
@@ -433,6 +490,10 @@ function camera(dt) {
     const a = (duel ? 0.12 : 0.62) + Math.sin(clock * 0.22) * (duel ? 0.12 : 0.22), r = 1.42 * k;
     P.set(b.seatX + b.dir * Math.min(Math.cos(a) * r, 2.15), 1.52 + (duel ? 0.1 : 0), cz + Math.sin(a) * r); L.set(b.seatX + b.dir * 0.12, b.seatY + 0.60 - (state === 'menu' || state === 'result' ? (tall ? 0.22 : 0.1) : tall ? 0.1 : 0.02), cz); fov = (duel && tall ? 62 : 46) - view.punch * 2.5;
   }
+  if (tttOn()) { // from the barman's side, over the board, both players in the picture
+    const b = worlds[where].bar, c = board().root.position, done = state === 'result', sw = Math.sin(clock * 0.25) * 0.03;
+    P.set(c.x + b.dir * (tall ? 1.2 : 0.86), b.y + (tall ? 0.86 : 0.62), c.z + sw); L.set(c.x - b.dir * 0.3, b.y + (done ? -0.16 : tall ? 0 : 0.04), c.z); fov = tall ? 66 : 56;
+  }
   const key = state === 'walk' || state === 'drive' ? 'free' : state === 'select' ? 'sel' : 'bar';
   if (view.snap || view.cut) { view.pos.copy(P); view.look.copy(L); view.fov = fov; view.snap = view.cut = false; view.off = V(); view.offL = V(); }
   else if (key === 'free') { // locked to the character; only a change of mode is eased
@@ -460,7 +521,8 @@ function frame(t) {
   drunk = Math.max(0, drunk - dt / 70);
   const w = worlds[where];
   if (!busy) { if (state === 'walk') walk(dt); else if (state === 'drive') driveCar(dt); }
-  if (state === 'countdown' || state === 'drink' || state === 'result' || state === 'menu') drinking(dt);
+  if (state === 'countdown' || state === 'drink' || state === 'result' || state === 'menu' || state === 'ttt') drinking(dt);
+  if (tttOn()) board().update(dt, clock);
   for (const k in actors) { const a = actors[k]; if (a.root.parent && a.root.visible) { a.look = state === 'select' ? Math.sin(clock * 0.5 + (k === 'erik' ? 2 : 0)) * 0.22 : 0; a.update(dt); } }
   if (hero && state === 'walk' && hero.step) sfx.step(speed > 3);
   if (where === 'street') {
@@ -495,4 +557,4 @@ export async function open() {
   if (state !== 'loading') { if (state !== 'select') sfx.start(); return; }
   try { await load(); } catch (e) { ready = null; close(); throw e; }
 }
-if (qs.has('debug')) window.__game = { pos, view, get state() { return state; }, get where() { return where; }, get net() { return net; }, get goal() { return goal; }, get players() { return players; }, get opp() { return opp; }, go, walkTo, get slow() { return [ratio, useBloom]; }, enterBar, openMenu, startRound, sip, action, leaveBar, standUp, worlds, actors, renderer, cam, V3: THREE.Vector3, Cam: THREE.PerspectiveCamera, setYaw(y) { heading = view.yaw = y; }, begin, set drunk(v) { drunk = v; } };
+if (qs.has('debug')) window.__game = { pos, view, get state() { return state; }, get where() { return where; }, get net() { return net; }, get goal() { return goal; }, get players() { return players; }, get opp() { return opp; }, get tt() { return tt; }, get score() { return score; }, tttTap, cellAt(i) { const p = board().centre(i).project(cam); return [(p.x + 1) / 2 * cv.clientWidth, (1 - p.y) / 2 * cv.clientHeight]; }, go, walkTo, get slow() { return [ratio, useBloom]; }, enterBar, openMenu, startRound, sip, action, leaveBar, standUp, worlds, actors, renderer, cam, V3: THREE.Vector3, Cam: THREE.PerspectiveCamera, setYaw(y) { heading = view.yaw = y; }, begin, set drunk(v) { drunk = v; } };
