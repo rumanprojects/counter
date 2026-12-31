@@ -3,14 +3,14 @@
 // Every phone times its own player, the lower time wins.
 export const newRoom = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
 
-async function transport(room, onMessage, onState) {
+async function transport(room, who, onMessage, onState) {
   if (new URLSearchParams(location.search).get('net') === 'local') { // two tabs on one computer, for testing
     const c = new BroadcastChannel('match:' + room); c.onmessage = (e) => onMessage(e.data); onState('connected');
     return { send: (d) => c.postMessage(d), close: () => c.close() };
   }
   const problem = (reason, code) => Object.assign(new Error(reason), { code });
   const token = async () => {
-    const r = await fetch(`api/ably?room=${room}`, { signal: AbortSignal.timeout?.(12000) });
+    const r = await fetch(`api/ably?room=${room}&who=${who}`, { signal: AbortSignal.timeout?.(12000) });
     let b = null; try { b = await r.json(); } catch { /* not our function */ }
     if (!b || (!r.ok && !b.reason)) throw problem('no-server', r.status);
     if (!r.ok) throw problem(b.reason, b.code);
@@ -18,12 +18,25 @@ async function transport(room, onMessage, onState) {
   };
   let first = await token(); // says at once when the key is missing or wrong
   const { Realtime } = await import('./ably.js');
-  const client = new Realtime({ echoMessages: false, authCallback: (_, done) => { const t = first; first = null; (t ? Promise.resolve(t) : token()).then((v) => done(null, v), (e) => done(e.message, null)); } });
-  let why = null;
-  client.connection.on((s) => { if (s.reason) why = s.reason; onState(s.current); });
+  const client = new Realtime({ clientId: who, echoMessages: false, authCallback: (_, done) => { const t = first; first = null; (t ? Promise.resolve(t) : token()).then((v) => done(null, v), (e) => done(e.message, null)); } });
+  const explain = (e) => { const c = (e && e.cause && e.cause.code) || (e && e.code); return problem(c === 40160 ? 'key-rights' : c === 40101 || c === 40400 ? 'key-refused' : 'ably', c); };
   const ch = client.channels.get('match:' + room);
-  let timer; const late = new Promise((_, no) => { timer = setTimeout(() => no(problem('timeout', why && why.code)), 15000); });
-  try { await Promise.race([ch.subscribe('m', (m) => onMessage(m.data)), late]); } catch (e) { client.close(); throw e.message === 'timeout' ? e : problem('ably', e.code); } finally { clearTimeout(timer); }
+  let timer, open = false, why = null;
+  try {
+    await new Promise((yes, no) => {
+      timer = setTimeout(() => no(explain(why)), 15000);
+      client.connection.on((s) => {
+        if (s.reason) why = s.reason;
+        // the SDK retries a refused login forever; before we are in, that is an answer
+        if (!open && s.reason && [401, 403, 404].includes(s.reason.statusCode)) no(explain(s.reason));
+        onState(s.current);
+      });
+      ch.subscribe('m', (m) => onMessage(m.data)).then(yes, (e) => no(explain(e)));
+    });
+    const can = JSON.parse(client.auth.tokenDetails?.capability || '{}')['match:' + room];
+    if (can && !can.includes('publish') && !can.includes('*')) throw problem('key-rights', 40160);
+    open = true;
+  } catch (e) { client.close(); throw e; } finally { clearTimeout(timer); }
   return { send: (d) => { ch.publish('m', d).catch(() => {}); }, close: () => client.close() };
 }
 
@@ -60,7 +73,7 @@ export async function join({ room, host, who, on }) {
     if (m.k === 'sip' && m.round === round) on.sip(Math.max(0, Number(m.left) || 0));
     if (m.k === 'done' && m.round === round && Number(m.t) > 0) on.done(Number(m.t));
   }
-  link = await transport(room, receive, (s) => on.net(s));
+  link = await transport(room, who, receive, (s) => on.net(s));
   beat(); const timer = setInterval(beat, 1000);
   const api = {
     host, room, peer, alive,
