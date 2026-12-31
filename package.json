@@ -7,7 +7,7 @@
     "start": "python3 -m http.server 8000"
   },
   "devDependencies": {
-    "ably": "^2.30.0",
+    "@ably/pubsub-device": "^3.4.1",
     "esbuild": "^0.28.2",
     "three": "^0.170.0"
   }

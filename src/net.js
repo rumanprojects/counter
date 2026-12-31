@@ -17,9 +17,9 @@ async function transport(room, who, onMessage, onState) {
     return b;
   };
   let first = await token(); // says at once when the key is missing or wrong
-  const { Realtime } = await import('./ably.js');
-  const client = new Realtime({ clientId: who, echoMessages: false, authCallback: (_, done) => { const t = first; first = null; (t ? Promise.resolve(t) : token()).then((v) => done(null, v), (e) => done(e.message, null)); } });
-  const explain = (e) => { const c = (e && e.cause && e.cause.code) || (e && e.code); return problem(c === 40160 ? 'key-rights' : c === 40101 || c === 40400 ? 'key-refused' : 'ably', c); };
+  const { createClient } = await import('./ably.js');
+  const client = createClient({ clientId: who, echoMessages: false, authCallback: (_, done) => { const t = first; first = null; (t ? Promise.resolve(t) : token()).then((v) => done(null, v), (e) => done(e.message, null)); } });
+  const explain = (e) => { const c = (e && e.cause && e.cause.code) || (e && e.code); return problem(c === 40160 || c === 90009 ? 'key-rights' : c === 40101 || c === 40400 ? 'key-refused' : 'ably', c); };
   const ch = client.channels.get('match:' + room);
   let timer, open = false, why = null;
   try {
@@ -33,8 +33,8 @@ async function transport(room, who, onMessage, onState) {
       });
       ch.subscribe('m', (m) => onMessage(m.data)).then(yes, (e) => no(explain(e)));
     });
-    const can = JSON.parse(client.auth.tokenDetails?.capability || '{}')['match:' + room];
-    if (can && !can.includes('publish') && !can.includes('*')) throw problem('key-rights', 40160);
+    const can = ch.modes; // what Ably granted us in this room
+    if (can && !can.some((m) => m.toLowerCase() === 'publish')) throw problem('key-rights', 40160);
     open = true;
   } catch (e) { client.close(); throw e; } finally { clearTimeout(timer); }
   return { send: (d) => { ch.publish('m', d).catch(() => {}); }, close: () => client.close() };
