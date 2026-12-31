@@ -234,6 +234,18 @@ body.playing { overflow: hidden; }
   cursor: pointer;
   z-index: 3;
 }
+.song {
+  position: absolute; z-index: 3;
+  top: max(12px, env(safe-area-inset-top)); right: calc(max(12px, env(safe-area-inset-right)) + 54px);
+  display: flex; align-items: center; gap: 0.45rem;
+  max-width: calc(100% - 200px); min-height: 44px; padding: 0.3rem 0.8rem;
+  border: 1px solid var(--line); border-radius: 22px;
+  background: rgba(0, 0, 0, 0.55); color: #fff;
+  font: 500 0.74rem/1.25 var(--sans); text-align: left; cursor: pointer;
+}
+.song i { font-style: normal; font-size: 1.05rem; color: var(--amber); }
+.song.off { color: #b9b0b4; }
+.song.off i { color: inherit; text-decoration: line-through; }
 .hud-hint, .hud-timer, .hud-big, .hud-sips {
   position: absolute; left: 0; right: 0;
   text-align: center;

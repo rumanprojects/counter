@@ -169,9 +169,38 @@ const REUNION = new Date('2027-01-06T21:15:00+01:00');
     b.textContent = `${qs.get('host') === 'vaneska' ? 'Vaneska' : 'Erik'} is waiting for you at ${match}${qs.get('game') === 'ttt' ? ' to play Tic Tac Toe' : ''}. Tap play to sit down.`;
   }
 
+  // ---------- music in the game: another song every time it is opened ----------
+  // The files themselves are quiet (about -27 LUFS); iPhones ignore volume set from a page.
+  const SONGS = [
+    { file: 'calin-superstar.mp3', name: 'Calin – Superstar' },
+    { file: 'mc-kenny-jan-koller.mp3', name: 'Mc Kenny – Jan Koller' },
+    { file: 'keby-si-vedela.mp3', name: 'Luca Brassi10x – Keby si vedela' },
+  ];
+  const music = new Audio(), song = $('song'), modal = $('game-modal');
+  music.preload = 'none';
+  let muted = false, lastSong = -1, wanted = false; // wanted: the game is open and music should be on
+  try { muted = localStorage.getItem('sb_muted') === '1'; lastSong = parseInt(localStorage.getItem('sb_song') ?? '-1', 10); } catch { /* private mode */ }
+  const keep = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
+  function songLabel() {
+    song.querySelector('span').textContent = `${muted ? 'Muted' : 'Playing'}: ${SONGS[lastSong].name}`;
+    song.classList.toggle('off', muted); song.setAttribute('aria-pressed', String(!muted));
+  }
+  const resume = () => { if (wanted && !muted && !document.hidden) music.play().catch(() => { /* next tap tries again */ }); };
+  function nextSong() {
+    const rest = SONGS.map((_, i) => i).filter((i) => i !== lastSong);
+    lastSong = rest[Math.floor(Math.random() * rest.length)]; keep('sb_song', lastSong);
+    music.src = 'music/' + SONGS[lastSong].file; songLabel(); resume();
+  }
+  music.addEventListener('ended', nextSong);
+  song.addEventListener('click', () => { muted = !muted; keep('sb_muted', muted ? '1' : '0'); songLabel(); if (muted) music.pause(); else resume(); });
+  modal.addEventListener('pointerdown', (e) => { if (music.paused && !song.contains(e.target)) resume(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) music.pause(); else resume(); });
+  new MutationObserver(() => { if (modal.hidden) { wanted = false; music.pause(); } }).observe(modal, { attributes: true, attributeFilter: ['hidden'] });
+
   const play = $('play');
   play.addEventListener('click', async () => {
     const label = play.innerHTML;
+    wanted = true; nextSong(); // right in the tap, or phones refuse to play
     play.disabled = true;
     play.textContent = 'Loading…';
     try {
@@ -179,6 +208,7 @@ const REUNION = new Date('2027-01-06T21:15:00+01:00');
       game.open();
     } catch (err) {
       console.error(err);
+      wanted = false; music.pause();
       alert('The game could not start on this device.');
     }
     play.disabled = false;
